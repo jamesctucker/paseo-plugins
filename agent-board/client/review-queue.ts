@@ -1,5 +1,6 @@
 import type { RpcOutput } from "@getpaseo/plugin";
 import { reviewOutcomeRpc } from "../shared/contracts";
+import { dependents, handoffReady } from "../shared/depends";
 import type { BoardCard, CardRun } from "../shared/settings";
 import type { AgentEntry } from "./agent-directory";
 import { partitionRailRows } from "./rail";
@@ -52,6 +53,15 @@ export function nextSelection(
 
 export function progressLabel(index: number, total: number): string {
   return `${index + 1} of ${total}`;
+}
+
+export function handoffOffer(
+  card: BoardCard,
+  cards: readonly BoardCard[],
+): { dependents: BoardCard[]; elided: boolean } | null {
+  const eligible = dependents(card.id, cards).filter((dependent) => handoffReady(dependent, cards));
+  if (eligible.length === 0) return null;
+  return { dependents: eligible.slice(0, 3), elided: eligible.length > 3 };
 }
 
 export function signalChips(outcome: ReviewOutcome): SignalChip[] {

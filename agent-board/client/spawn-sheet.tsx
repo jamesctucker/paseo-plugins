@@ -16,7 +16,8 @@ import { Icon, Modal, useToast } from "@getpaseo/plugin/client/ui";
 import { githubGetRpc, issueGetRpc, linearGetRpc, prCheckoutRpc, spawnPathCheckRpc, spawnProviderRpc } from "../shared/contracts";
 import type { BoardCard, CardRun } from "../shared/settings";
 import { resolveSpawnSpec, spawnOptions, type ProviderCatalogEntry } from "../shared/provider";
-import { fullSeed, titleSeed } from "../shared/prompt";
+import { fullSeed, type HandoffPromptSource } from "../shared/prompt";
+import { defaultSpawnTarget, spawnPromptSeed } from "./spawn-defaults";
 import { GroupLabel, monoFont, sourceGlyph } from "./ui";
 
 /**
@@ -37,6 +38,7 @@ export interface SpawnSheetProps {
   onSpawned(cardId: string, run: CardRun): void;
   /** Jump to the spawned agent's chat once it starts. */
   onOpenAgent?(agentId: string): void;
+  handoff?: { sources: HandoffPromptSource[] };
 }
 
 interface WorkspaceLite {
@@ -243,7 +245,7 @@ function PickerView({ theme, title, onBack, search, children, footer }: PickerVi
   );
 }
 
-export function SpawnSheet({ theme, card, open, onOpenChange, onSpawned, onOpenAgent }: SpawnSheetProps) {
+export function SpawnSheet({ theme, card, open, onOpenChange, onSpawned, onOpenAgent, handoff }: SpawnSheetProps) {
   const paseo = usePaseo();
   const toast = useToast();
   const getIssue = useRpc(issueGetRpc);
@@ -263,6 +265,9 @@ export function SpawnSheet({ theme, card, open, onOpenChange, onSpawned, onOpenA
   const [pathError, setPathError] = useState<string | null>(null);
   const [spawning, setSpawning] = useState(false);
   const [prompt, setPrompt] = useState("");
+  const [includeHandoff, setIncludeHandoff] = useState(true);
+  const handoffMode = includeHandoff && Boolean(handoff?.sources.length);
+  const handoffWorkspaceId = handoff?.sources[0]?.workspaceId;
   // The lane is the default; an override lasts for this sheet only, so lanes
   // stay a settings concern.
   const [catalog, setCatalog] = useState<ProviderCatalogEntry[] | null>(null);
@@ -274,17 +279,22 @@ export function SpawnSheet({ theme, card, open, onOpenChange, onSpawned, onOpenA
   const [confirming, setConfirming] = useState(false);
   const editedRef = useRef(false);
 
-  // The human layer: seed the field with issue context, then enrich it with
-  // the fetched body — but only inside the first beat of opening. Typing wins,
-  // and a late fetch yields: swapping text under the reader's eyes costs more
-  // trust than the extra context buys.
+  useEffect(() => {
+    setIncludeHandoff(true);
+  }, [open, card?.id]);
+
+  // The human layer: seed the field with issue or handoff context, then enrich
+  // tracker cards with the fetched body — but only inside the first beat of
+  // opening. Typing wins, and a late fetch yields: swapping text under the
+  // reader's eyes costs more trust than the extra context buys.
   useEffect(() => {
     editedRef.current = false;
     if (!open || !card) {
       setPrompt("");
       return;
     }
-    setPrompt(titleSeed(card));
+    setPrompt(spawnPromptSeed(card, handoff, includeHandoff));
+    if (handoffMode) return;
     // All three trackers promise body enrichment; the fetch branches on the
     // card's source so a Linear key never hits the Jira endpoint (and 404s
     // into the silent catch).
@@ -309,8 +319,13 @@ export function SpawnSheet({ theme, card, open, onOpenChange, onSpawned, onOpenA
     return () => {
       cancelled = true;
     };
-    // Reseed per card and per open. The ref is read fresh at resolve time.
-  }, [open, card?.id, getIssue, getLinearIssue, getGithubIssue]);
+    // Handoff data has its own update effect so late outcomes never reset edits.
+  }, [open, card?.id, includeHandoff, handoffMode, getIssue, getLinearIssue, getGithubIssue]);
+
+  useEffect(() => {
+    if (!open || !card || !handoffMode || editedRef.current) return;
+    setPrompt(spawnPromptSeed(card, handoff, includeHandoff));
+  }, [open, card?.id, handoff, includeHandoff, handoffMode]);
 
   useEffect(() => {
     if (!open) return;
@@ -340,15 +355,17 @@ export function SpawnSheet({ theme, card, open, onOpenChange, onSpawned, onOpenA
         setWorkspacesLoaded(true);
         setTarget((current) => {
           if (current) return current;
-          // A card with runs continues its own thread: default to the
-          // workspace of its latest run. Every other card starts fresh — a new
-          // run workspace titled after the card — so a run never silently
-          // lands in whatever workspace was last active elsewhere.
+          // Handoff prefers the previous agent's workspace so the branch and
+          // working tree carry forward. Otherwise a card continues its latest
+          // run, and a new card starts fresh rather than landing wherever was
+          // most recently active elsewhere.
           const lastRun = card?.runs[card.runs.length - 1];
-          if (lastRun && active.some((workspace) => workspace.id === lastRun.workspaceId)) {
-            return { kind: "workspace", workspaceId: lastRun.workspaceId };
-          }
-          return { kind: "run" };
+          return defaultSpawnTarget({
+            activeWorkspaceIds: active.map((workspace) => workspace.id),
+            lastRunWorkspaceId: lastRun?.workspaceId,
+            handoffWorkspaceId,
+            includeHandoff,
+          });
         });
       })
       .catch(() => {
@@ -360,7 +377,7 @@ export function SpawnSheet({ theme, card, open, onOpenChange, onSpawned, onOpenA
     return () => {
       cancelled = true;
     };
-  }, [paseo, open, card?.id]);
+  }, [paseo, open, card?.id, includeHandoff, handoffWorkspaceId]);
 
   // The catalog loads with the sheet (not at spawn) so the model field can
   // list it; the same snapshot answers resolveSpawnSpec's error-message lookup.
@@ -451,7 +468,7 @@ export function SpawnSheet({ theme, card, open, onOpenChange, onSpawned, onOpenA
     setSpawning(true);
     try {
       // An emptied field falls back to the seed; a run never sends nothing.
-      const firstMessage = prompt.trim() || titleSeed(card);
+      const firstMessage = prompt.trim() || spawnPromptSeed(card, handoff, includeHandoff);
       // agent.create requires provider/model; resolve the effective spec
       // against the live catalog so a bare provider errors with the fix.
       if (!selectedSpec) {
@@ -784,6 +801,33 @@ export function SpawnSheet({ theme, card, open, onOpenChange, onSpawned, onOpenA
             setView("workspace");
           }}
         />
+        {handoff?.sources.length ? (
+          <Pressable
+            accessibilityRole="checkbox"
+            accessibilityState={{ checked: includeHandoff }}
+            accessibilityLabel={`Include handoff from ${handoff.sources[0].title}`}
+            onPress={() => setIncludeHandoff((current) => !current)}
+            style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 8, opacity: pressed ? 0.7 : 1 })}
+          >
+            <View
+              style={{
+                width: 16,
+                height: 16,
+                alignItems: "center",
+                justifyContent: "center",
+                borderWidth: 1,
+                borderColor: includeHandoff ? theme.colors.accent : theme.colors.border,
+                borderRadius: 4,
+                backgroundColor: includeHandoff ? theme.colors.accent : theme.colors.surface1,
+              }}
+            >
+              {includeHandoff ? <Icon name="Check" size={12} color={theme.colors.accentForeground} /> : null}
+            </View>
+            <Text style={{ flex: 1, color: theme.colors.foregroundMuted, fontSize: 12 }}>
+              Include handoff from {handoff.sources[0].title}
+            </Text>
+          </Pressable>
+        ) : null}
         <View style={{ gap: 6 }}>
           <GroupLabel theme={theme} text="Prompt" />
           <TextInput

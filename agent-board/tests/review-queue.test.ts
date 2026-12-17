@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { AgentEntry } from "../client/agent-directory";
 import {
   continuePrefill,
+  handoffOffer,
   nextSelection,
   progressLabel,
   reviewQueue,
@@ -200,6 +201,51 @@ describe("progressLabel", () => {
   it("uses one-based position and total, including a single row", () => {
     expect(progressLabel(2, 10)).toBe("3 of 10");
     expect(progressLabel(0, 1)).toBe("1 of 1");
+  });
+});
+
+describe("handoffOffer", () => {
+  const archivedAt = "2026-12-17T11:00:00.000Z";
+
+  it("returns a live dependent whose archived blocker has a run", () => {
+    const accepted = card("accepted", [run("agent-accepted")], { archivedAt });
+    const dependent = card("dependent", [], { dependsOn: ["accepted"] });
+
+    expect(handoffOffer(accepted, [accepted, dependent])).toEqual({ dependents: [dependent], elided: false });
+  });
+
+  it("returns no offer without dependents", () => {
+    const accepted = card("accepted", [run("agent-accepted")], { archivedAt });
+    const unrelated = card("unrelated", []);
+
+    expect(handoffOffer(accepted, [accepted, unrelated])).toBeNull();
+  });
+
+  it("excludes a dependent with a live blocker", () => {
+    const accepted = card("accepted", [run("agent-accepted")], { archivedAt });
+    const live = card("live", [run("agent-live")]);
+    const dependent = card("dependent", [], { dependsOn: ["accepted", "live"] });
+
+    expect(handoffOffer(accepted, [accepted, live, dependent])).toBeNull();
+  });
+
+  it("excludes a dependent whose blockers have no runs", () => {
+    const accepted = card("accepted", [], { archivedAt });
+    const dependent = card("dependent", [], { dependsOn: ["accepted"] });
+
+    expect(handoffOffer(accepted, [accepted, dependent])).toBeNull();
+  });
+
+  it("caps the offer at three dependents and flags elided rows", () => {
+    const accepted = card("accepted", [run("agent-accepted")], { archivedAt });
+    const eligible = ["first", "second", "third", "fourth"].map((id) =>
+      card(id, [], { dependsOn: ["accepted"] }),
+    );
+
+    expect(handoffOffer(accepted, [accepted, ...eligible])).toEqual({
+      dependents: eligible.slice(0, 3),
+      elided: true,
+    });
   });
 });
 

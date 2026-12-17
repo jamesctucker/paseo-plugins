@@ -53,6 +53,8 @@ export interface CardRowProps {
   prSignal?: PrSignal | null;
   /** The card's issue carries a note (see shared/notes.ts). */
   hasNote?: boolean;
+  blocked?: boolean;
+  handoff?: boolean;
 }
 
 export function CardRow({
@@ -75,6 +77,8 @@ export function CardRow({
   onDeclineSuggestion,
   prSignal,
   hasNote,
+  blocked = false,
+  handoff = false,
 }: CardRowProps) {
   const [hovered, setHovered] = useState(false);
   // RN-web ends the card's hover when the pointer enters a nested pressable
@@ -159,6 +163,8 @@ export function CardRow({
   // Host CI/review posture: problems named, success quiet.
   const chips = (
     <>
+      {blocked ? <Chip theme={theme} text="Blocked" color={theme.colors.foregroundMuted} /> : null}
+      {handoff ? <Chip theme={theme} text="Handoff" color={theme.colors.accent} /> : null}
       {statusChip}
       {prSignal?.checksStatus === "failure" ? (
         <Chip theme={theme} text={prSignal.failedChecks > 0 ? `CI ✗${prSignal.failedChecks}` : "CI ✗"} color={theme.colors.statusDanger} />
@@ -170,7 +176,12 @@ export function CardRow({
     </>
   );
   const hasChips =
-    Boolean(statusChip) || Boolean(prSignal?.checksStatus) || prSignal?.reviewDecision === "changes_requested" || chipBody !== null;
+    blocked ||
+    handoff ||
+    Boolean(statusChip) ||
+    Boolean(prSignal?.checksStatus) ||
+    prSignal?.reviewDecision === "changes_requested" ||
+    chipBody !== null;
 
   return (
     <Animated.View

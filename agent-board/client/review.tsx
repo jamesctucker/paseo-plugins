@@ -5,8 +5,11 @@ import { usePaseo, useRpc, type PluginScreenProps } from "@getpaseo/plugin/clien
 import { useToast } from "@getpaseo/plugin/client/ui";
 import { reviewOutcomeRpc } from "../shared/contracts";
 import { formatRelative } from "../shared/day";
+import { handoffSources } from "../shared/depends";
 import { cardKey } from "../shared/groups";
 import { isAccepted, visibleLane } from "../shared/lanes";
+import type { HandoffPromptSource } from "../shared/prompt";
+import type { BoardCard, CardRun } from "../shared/settings";
 import { recordAccept, type ArchiveUndo } from "../shared/undo";
 import { useAgentDirectory, useTicker, type AgentEntry } from "./agent-directory";
 import { useBoardDoc, type BoardDoc } from "./board-doc";
@@ -19,6 +22,7 @@ import {
 } from "./review-outcomes";
 import {
   continuePrefill,
+  handoffOffer,
   nextSelection,
   progressLabel,
   reviewQueue,
@@ -27,10 +31,19 @@ import {
   type ReviewQueueRow,
 } from "./review-queue";
 import { GroupLabel, LinkRow, attentionColor, monoFont, useReduceMotion } from "./ui";
+import { SpawnSheet } from "./spawn-sheet";
 import { ArchiveUndoBar, pushArchiveUndo, useArchiveUndo } from "./undo";
 
 export interface ReviewScreenProps extends PluginScreenProps {
   onOpenBoard(): void;
+}
+
+interface PendingHandoff {
+  row: ReviewQueueRow;
+  cards: BoardCard[];
+  outcome: ReviewOutcome | undefined;
+  dependents: BoardCard[];
+  elided: boolean;
 }
 
 type Tone = "danger" | "warning" | "success" | "neutral";
@@ -61,8 +74,10 @@ export function ReviewScreen({ theme, layout, navigation, onOpenBoard }: ReviewS
   const { undo: archiveUndo, runUndo } = useArchiveUndo(board);
   const { agents, offline } = useAgentDirectory();
   const getOutcome = useRpc(reviewOutcomeRpc);
+  const toast = useToast();
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [compactDetail, setCompactDetail] = useState(false);
+  const [pendingHandoff, setPendingHandoff] = useState<PendingHandoff | null>(null);
   // A successful action clears its run immediately; a later updatedAt makes a
   // continued run eligible again when it finishes its next turn.
   const [clearances, setClearances] = useState<Record<string, string>>({});
@@ -79,7 +94,7 @@ export function ReviewScreen({ theme, layout, navigation, onOpenBoard }: ReviewS
   const queueAgents = useMemo(() => rows.map(({ agent }) => agent), [rows]);
   const previousSelected = useRef<string | null>(null);
   const rowsRef = useRef(rows);
-  const selectionRef = useRef(selectedAgentId);
+  const selectionRef = useRef<string | null>(selectedAgentId);
   rowsRef.current = rows;
   selectionRef.current = selectedAgentId;
   const animateDetail = previousSelected.current !== null && previousSelected.current !== selectedAgentId;
@@ -107,24 +122,62 @@ export function ReviewScreen({ theme, layout, navigation, onOpenBoard }: ReviewS
     setClearances((current) => ({ ...current, [row.agent.id]: row.agent.updatedAt }));
     // A slow completion must not pull the user away from a run they selected
     // while the action was in flight.
-    if (selectionRef.current !== row.agent.id) return;
+    if (!Object.is(selectionRef.current, row.agent.id)) return;
     const next = nextSelection(previousRows, row.agent.id, currentRows);
     selectionRef.current = next?.agent.id ?? null;
     setSelectedId(next?.agent.id ?? null);
     setCompactDetail(next !== null);
   }
 
+  function completeAcceptance(row: ReviewQueueRow, cards: BoardCard[], outcome: ReviewOutcome | undefined) {
+    const offer = handoffOffer(row.card, cards);
+    if (!offer) {
+      advance(row);
+      return;
+    }
+    setPendingHandoff({ row, cards, outcome, ...offer });
+  }
+
+  function finishHandoff() {
+    if (!pendingHandoff) return;
+    const row = pendingHandoff.row;
+    setPendingHandoff(null);
+    advance(row);
+  }
+
   function undoArchive() {
+    setPendingHandoff(null);
     setClearances({});
     runUndo();
   }
 
   const undoBar = archiveUndo ? <ArchiveUndoBar theme={theme} undo={archiveUndo} onUndo={undoArchive} /> : null;
+  const offerView = pendingHandoff ? (
+    <HandoffOfferView
+      theme={theme}
+      compact={layout.compact}
+      acceptedCard={pendingHandoff.row.card}
+      acceptedAgentId={pendingHandoff.row.agent.id}
+      acceptedOutcome={pendingHandoff.outcome}
+      cards={pendingHandoff.cards}
+      dependents={pendingHandoff.dependents}
+      elided={pendingHandoff.elided}
+      onSkip={finishHandoff}
+      onSpawned={(cardId, run) => {
+        void board.updateCards((current) =>
+          current.map((card) => (card.id === cardId ? { ...card, runs: [...card.runs, run] } : card)),
+        ).then((reason) => {
+          if (reason) toast.show(`Couldn't save — ${reason}`, { variant: "error" });
+        });
+        finishHandoff();
+      }}
+    />
+  ) : null;
   if (rows.length === 0) {
     return (
       <View style={{ flex: 1, backgroundColor: theme.colors.surface0 }}>
         {undoBar}
-        <EmptyReview theme={theme} onOpenBoard={onOpenBoard} />
+        {offerView ?? <EmptyReview theme={theme} onOpenBoard={onOpenBoard} />}
       </View>
     );
   }
@@ -141,22 +194,28 @@ export function ReviewScreen({ theme, layout, navigation, onOpenBoard }: ReviewS
   if (layout.compact) {
     return (
       <View style={{ flex: 1, minHeight: 0, backgroundColor: theme.colors.surface0, padding: 12 }}>
-        {compactDetail && selected ? (
+        {offerView ? (
+          <>
+            {undoBar}
+            {offerView}
+          </>
+        ) : compactDetail && selected ? (
           <>
             {undoBar}
             <DetailPane
               key={selected.agent.id}
-            theme={theme}
-            row={selected}
-            board={board}
-            agents={agents}
-            dismissed={board.values.dismissedAttention}
-            offline={offline}
-            navigation={navigation}
-            compact={true}
-            animateIn={animateDetail}
-            onShowQueue={() => setCompactDetail(false)}
+              theme={theme}
+              row={selected}
+              board={board}
+              agents={agents}
+              dismissed={board.values.dismissedAttention}
+              offline={offline}
+              navigation={navigation}
+              compact={true}
+              animateIn={animateDetail}
+              onShowQueue={() => setCompactDetail(false)}
               onAdvance={advance}
+              onAccepted={completeAcceptance}
             />
           </>
         ) : (
@@ -176,7 +235,7 @@ export function ReviewScreen({ theme, layout, navigation, onOpenBoard }: ReviewS
       {undoBar}
       <View style={{ flex: 1, minHeight: 0, flexDirection: "row" }}>
         <QueueList theme={theme} rows={rows} selectedId={selectedAgentId} compact={false} onSelect={selectRow} />
-        {selected ? (
+        {offerView ?? (selected ? (
           <DetailPane
             key={selected.agent.id}
             theme={theme}
@@ -190,11 +249,184 @@ export function ReviewScreen({ theme, layout, navigation, onOpenBoard }: ReviewS
             animateIn={animateDetail}
             onShowQueue={() => {}}
             onAdvance={advance}
+            onAccepted={completeAcceptance}
           />
-        ) : null}
+        ) : null)}
       </View>
     </View>
   );
+}
+
+function HandoffOfferView({
+  theme,
+  compact,
+  acceptedCard,
+  acceptedAgentId,
+  acceptedOutcome,
+  cards,
+  dependents,
+  elided,
+  onSkip,
+  onSpawned,
+}: {
+  theme: PluginTheme;
+  compact: boolean;
+  acceptedCard: BoardCard;
+  acceptedAgentId: string;
+  acceptedOutcome: ReviewOutcome | undefined;
+  cards: BoardCard[];
+  dependents: BoardCard[];
+  elided: boolean;
+  onSkip(): void;
+  onSpawned(cardId: string, run: CardRun): void;
+}) {
+  const getOutcome = useRpc(reviewOutcomeRpc);
+  const [spawn, setSpawn] = useState<{
+    card: BoardCard;
+    handoff: { sources: HandoffPromptSource[] };
+  } | null>(null);
+
+  function start(dependent: BoardCard) {
+    const linked = handoffSources(dependent, cards);
+    // The accepted run supplies the default branch; other blockers retain
+    // their dependency order as additional handoff context.
+    const sources = [
+      ...linked.filter((source) => source.card.id === acceptedCard.id),
+      ...linked.filter((source) => source.card.id !== acceptedCard.id),
+    ];
+    setSpawn({
+      card: dependent,
+      handoff: {
+        sources: sources.map((source) =>
+          handoffPromptSource(source, source.agentId === acceptedAgentId ? acceptedOutcome : undefined),
+        ),
+      },
+    });
+
+    // Open with what is ready. Late outcomes enrich only the sheet still
+    // showing this dependent; a failed fetch leaves its context empty.
+    for (const [index, source] of sources.entries()) {
+      if (source.agentId === acceptedAgentId && acceptedOutcome) continue;
+      void getOutcome({ agentId: source.agentId })
+        .then((outcome) => {
+          setSpawn((current) => {
+            if (!current || current.card.id !== dependent.id) return current;
+            return {
+              ...current,
+              handoff: {
+                sources: current.handoff.sources.map((existing, sourceIndex) =>
+                  sourceIndex === index ? handoffPromptSource(source, outcome) : existing,
+                ),
+              },
+            };
+          });
+        })
+        .catch(() => {});
+    }
+  }
+
+  return (
+    <View style={{ flex: 1, minWidth: 0, minHeight: 0, width: compact ? "100%" : undefined }}>
+      <View
+        style={{
+          flex: 1,
+          minHeight: 0,
+          backgroundColor: theme.colors.surface1,
+          borderWidth: 1,
+          borderColor: theme.colors.border,
+          borderRadius: 10,
+          overflow: "hidden",
+        }}
+      >
+        <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: compact ? 16 : 20, gap: 16 }}>
+          <Text style={{ color: theme.colors.foreground, fontSize: 18, fontWeight: "600" }}>
+            {`Accepted ${acceptedCard.title}.`}
+          </Text>
+          <View style={{ gap: 10 }}>
+            {dependents.map((dependent) => (
+              <View
+                key={dependent.id}
+                style={{
+                  gap: 10,
+                  padding: 12,
+                  borderWidth: 1,
+                  borderColor: theme.colors.border,
+                  borderRadius: 8,
+                  backgroundColor: theme.colors.surface0,
+                }}
+              >
+                <Text style={{ color: theme.colors.foreground, fontSize: 14, fontWeight: "500" }}>
+                  {dependent.title}
+                </Text>
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => start(dependent)}
+                  hitSlop={6}
+                  style={({ pressed }) => ({
+                    alignSelf: "flex-start",
+                    justifyContent: "center",
+                    minHeight: compact ? 44 : undefined,
+                    paddingHorizontal: 14,
+                    paddingVertical: 8,
+                    borderRadius: 8,
+                    backgroundColor: theme.colors.accent,
+                    opacity: pressed ? 0.8 : 1,
+                  })}
+                >
+                  <Text style={{ color: theme.colors.accentForeground, fontSize: 13, fontWeight: "600" }}>
+                    Start with handoff
+                  </Text>
+                </Pressable>
+              </View>
+            ))}
+          </View>
+        </ScrollView>
+        <View style={{ padding: 12, borderTopWidth: 1, borderColor: theme.colors.border }}>
+          <Pressable
+            accessibilityRole="button"
+            onPress={onSkip}
+            hitSlop={6}
+            style={{
+              alignSelf: "flex-start",
+              justifyContent: "center",
+              minHeight: compact ? 44 : undefined,
+              paddingHorizontal: 10,
+              paddingVertical: 7,
+            }}
+          >
+            <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13, fontWeight: "600" }}>
+              {elided ? "Skip all" : "Skip"}
+            </Text>
+          </Pressable>
+        </View>
+      </View>
+      <SpawnSheet
+        theme={theme}
+        card={spawn?.card ?? null}
+        open={spawn !== null}
+        handoff={spawn?.handoff}
+        onOpenChange={(open) => {
+          if (!open) setSpawn(null);
+        }}
+        onSpawned={onSpawned}
+      />
+    </View>
+  );
+}
+
+function handoffPromptSource(
+  source: ReturnType<typeof handoffSources>[number],
+  outcome: ReviewOutcome | undefined,
+): HandoffPromptSource {
+  return {
+    title: source.card.title,
+    agentId: source.agentId,
+    workspaceId: source.workspaceId,
+    summary: outcome?.summary ?? "",
+    tests: outcome?.tests ?? null,
+    decisions: outcome?.decisions.map((decision) => decision.text) ?? [],
+    files: (outcome?.files?.files ?? []).slice(0, 20).map((file) => ({ path: file.path, status: file.status })),
+  };
 }
 
 function EmptyReview({ theme, onOpenBoard }: { theme: PluginTheme; onOpenBoard(): void }) {
@@ -305,6 +537,7 @@ function DetailPane({
   animateIn,
   onShowQueue,
   onAdvance,
+  onAccepted,
 }: {
   theme: PluginTheme;
   row: ReviewQueueRow;
@@ -317,6 +550,7 @@ function DetailPane({
   animateIn: boolean;
   onShowQueue(): void;
   onAdvance(row: ReviewQueueRow): void;
+  onAccepted(row: ReviewQueueRow, cards: BoardCard[], outcome: ReviewOutcome | undefined): void;
 }) {
   const paseo = usePaseo();
   const toast = useToast();
@@ -347,6 +581,7 @@ function DetailPane({
     // Rebases can run this transform repeatedly; only the winning attempt's
     // undo is published after the save confirms.
     let landed: ArchiveUndo | null = null;
+    let acceptedCards: BoardCard[] = [];
     let reason: string | null;
     try {
       reason = await board.updateCards((current) => {
@@ -357,6 +592,7 @@ function DetailPane({
           return visibleLane(agent, dismissed, isAccepted(run)) !== null;
         });
         landed = result.undo;
+        acceptedCards = result.next;
         return result.next;
       });
     } catch (cause) {
@@ -369,7 +605,7 @@ function DetailPane({
     }
     pushArchiveUndo(landed);
     setSaving(false);
-    onAdvance(row);
+    onAccepted(row, acceptedCards, status === "ready" ? outcome : undefined);
   }
 
   async function send() {

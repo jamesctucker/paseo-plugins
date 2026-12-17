@@ -19,6 +19,7 @@ import { useAgentDirectory, useWorkspaceTitles, type AgentEntry } from "./agent-
 import { useBoardDoc } from "./board-doc";
 import { agentMatchText, linkSuggestions } from "../shared/links";
 import { focusRun } from "../shared/lanes";
+import { blockedByLive, handoffReady } from "../shared/depends";
 import { useGates } from "./gates";
 import { CardRow } from "./card-row";
 import { UtilityRail, type Channel, type UtilityPanel } from "./dock";
@@ -614,6 +615,8 @@ export function BoardScreen({ theme, host, layout, navigation, onOpenSettings, o
         runStartedAt={focus ? Date.parse(focus.run.startedAt) : null}
         prSignal={hostPrSignal(card)}
         hasNote={noteKeys.has(noteKey(card))}
+        blocked={blockedByLive(card, cards).length > 0}
+        handoff={handoffReady(card, cards)}
         active={reorderId === card.id}
         selected={selected.has(card.id)}
         // The backlog keeps its circles up with no session; elsewhere they come with one.

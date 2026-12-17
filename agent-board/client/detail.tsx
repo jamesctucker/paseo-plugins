@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import type { PluginScreenProps } from "@getpaseo/plugin/client";
-import type { PluginTheme } from "@getpaseo/plugin";
+import type { PluginTheme, RpcOutput } from "@getpaseo/plugin";
 import { ExternalLink, Markdown } from "@getpaseo/plugin/client/ui";
 import { formatElapsed, formatRelative, localDay } from "../shared/day";
 import { siblingDay } from "../shared/week";
@@ -13,7 +13,9 @@ import { ArchiveUndoBar, pushArchiveUndo, useArchiveUndo } from "./undo";
 import { prSignalForCard } from "../shared/pr-signal";
 import { useWorkspaceRuntimes } from "./workspace-runtime";
 import { newCardId, type BoardCard } from "../shared/settings";
-import { githubGetRpc } from "../shared/contracts";
+import { githubGetRpc, reviewOutcomeRpc } from "../shared/contracts";
+import { blockedByLive, blockers, dependents, handoffReady, handoffSources } from "../shared/depends";
+import type { HandoffPromptSource } from "../shared/prompt";
 import { useRpc } from "@getpaseo/plugin/client";
 import { useAgentDirectory, useTicker, useWorkspaceTitles, type AgentEntry } from "./agent-directory";
 import { useBoardDoc } from "./board-doc";
@@ -21,8 +23,9 @@ import { focusRun } from "../shared/lanes";
 import { useGates } from "./gates";
 import { SpawnSheet } from "./spawn-sheet";
 import { LinkSheet } from "./link-sheet";
+import { wouldCreateDependencyCycle } from "./dependencies";
 import { GroupLabel, Chip, LinkRow, PulseDot, SourceTag, agentColor, agentLabel, monoFont, sourceGlyph } from "./ui";
-import { Icon, useToast } from "@getpaseo/plugin/client/ui";
+import { Icon, Modal, useToast } from "@getpaseo/plugin/client/ui";
 
 /**
  * Card detail: the issue body, mirrored tracker status, sibling tasks under
@@ -46,11 +49,17 @@ export function CardDetailScreen({ theme, host, params, navigation, onOpenCard, 
   const { undo: archiveUndo, runUndo } = useArchiveUndo(board);
   const workspaceRuntimes = useWorkspaceRuntimes();
   const getPr = useRpc(githubGetRpc);
+  const getReviewOutcome = useRpc(reviewOutcomeRpc);
   const { agents } = useAgentDirectory();
   const now = useTicker();
   const toast = useToast();
   const [spawnOpen, setSpawnOpen] = useState(false);
   const [linkOpen, setLinkOpen] = useState(false);
+  const [dependenciesOpen, setDependenciesOpen] = useState(false);
+  const [dependencyDraft, setDependencyDraft] = useState<string[]>([]);
+  const [dependencyQuery, setDependencyQuery] = useState("");
+  const [dependenciesSaving, setDependenciesSaving] = useState(false);
+  const [handoffOutcomes, setHandoffOutcomes] = useState<ReadonlyMap<string, RpcOutput<typeof reviewOutcomeRpc>>>(new Map());
   const [deleteArmed, armDelete, disarmDelete] = useArmed();
   const [archiveArmed, armArchive, disarmArchive] = useArmed();
   const [archiveAllArmed, armArchiveAll, disarmArchiveAll] = useArmed();
@@ -68,6 +77,7 @@ export function CardDetailScreen({ theme, host, params, navigation, onOpenCard, 
     disarmArchiveAll();
     setRunsExpanded(false);
     setLinkOpen(false);
+    setDependenciesOpen(false);
     setTaskDraft("");
     // disarm identity is stable per mount
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -76,6 +86,54 @@ export function CardDetailScreen({ theme, host, params, navigation, onOpenCard, 
   const cards = board.values.cards;
   const index = cards.findIndex((card) => card.id === params.cardId);
   const card = index >= 0 ? cards[index] : null;
+  const linkedHandoffSources = useMemo(() => (card ? handoffSources(card, cards) : []), [card, cards]);
+  const handoffAgentKey = linkedHandoffSources.map((source) => source.agentId).join(",");
+
+  useEffect(() => {
+    let cancelled = false;
+    setHandoffOutcomes(new Map());
+    for (const source of linkedHandoffSources) {
+      getReviewOutcome({ agentId: source.agentId })
+        .then((outcome) => {
+          if (cancelled) return;
+          setHandoffOutcomes((current) => new Map(current).set(source.agentId, outcome));
+        })
+        .catch(() => {
+          // A missing outcome still leaves the source's identity and workspace.
+        });
+    }
+    return () => {
+      cancelled = true;
+    };
+    // The source list's agent ids own the requests; card edits alone do not refetch.
+  }, [handoffAgentKey, getReviewOutcome]);
+
+  const handoff = useMemo<{ sources: HandoffPromptSource[] } | undefined>(() => {
+    if (linkedHandoffSources.length === 0) return undefined;
+    return {
+      sources: linkedHandoffSources.map((source) => {
+        const outcome = handoffOutcomes.get(source.agentId);
+        return {
+          title: source.card.title,
+          agentId: source.agentId,
+          workspaceId: source.workspaceId,
+          summary: outcome?.summary ?? "",
+          tests: outcome?.tests ?? null,
+          decisions: outcome?.decisions.map((decision) => decision.text) ?? [],
+          files: outcome?.files?.files.slice(0, 20).map((file) => ({ path: file.path, status: file.status })) ?? [],
+        };
+      }),
+    };
+  }, [linkedHandoffSources, handoffOutcomes]);
+
+  useEffect(() => {
+    if (!dependenciesOpen || !card) return;
+    // The live-only picker has no rows for archived blockers; retaining their
+    // ids here keeps an unrelated edit from erasing completed handoff sources.
+    setDependencyDraft([...(card.dependsOn ?? [])]);
+    setDependencyQuery("");
+    setDependenciesSaving(false);
+  }, [dependenciesOpen, card?.id]);
 
   // Issue-keyed note, autosaved: the memo outlives working memory, so no
   // save button may let the draft die there. One flush behind a ref — every
@@ -220,6 +278,21 @@ export function CardDetailScreen({ theme, host, params, navigation, onOpenCard, 
     });
   }
 
+  async function saveDependencies() {
+    if (!card || dependenciesSaving) return;
+    const cardId = card.id;
+    setDependenciesSaving(true);
+    const reason = await board.updateCards((current) =>
+      current.map((entry) => (entry.id === cardId ? { ...entry, dependsOn: [...dependencyDraft] } : entry)),
+    );
+    setDependenciesSaving(false);
+    if (reason) {
+      toast.show(`Couldn't save — ${reason}`, { variant: "error" });
+      return;
+    }
+    setDependenciesOpen(false);
+  }
+
   function addSiblingTask() {
     const title = taskDraft.trim();
     const key = card ? cardKey(card) : null;
@@ -292,6 +365,19 @@ export function CardDetailScreen({ theme, host, params, navigation, onOpenCard, 
   // The archive-all count must name what archiveAll actually shelves: live
   // cards only — the current card counts only when it isn't archived itself.
   const groupLiveCount = siblings.length + (card.archivedAt ? 0 : 1);
+  const blockerCards = blockers(card, cards);
+  const dependentCards = dependents(card.id, cards);
+  const liveBlockers = blockedByLive(card, cards);
+  const readyForHandoff = handoffReady(card, cards);
+  const dependencyChoices = cards.filter(
+    (candidate) => !candidate.archivedAt && !wouldCreateDependencyCycle(card.id, candidate.id, cards),
+  );
+  const dependencyNeedle = dependencyQuery.trim().toLowerCase();
+  const filteredDependencyChoices = dependencyNeedle
+    ? dependencyChoices.filter((candidate) =>
+        `${candidate.title} ${cardKey(candidate) ?? ""}`.toLowerCase().includes(dependencyNeedle),
+      )
+    : dependencyChoices;
 
   return (
     <View style={{ flex: 1, backgroundColor: theme.colors.surface0 }}>
@@ -582,6 +668,55 @@ export function CardDetailScreen({ theme, host, params, navigation, onOpenCard, 
         {chain ? <ChainSection theme={theme} chain={chain} /> : null}
 
         <View style={{ gap: 4 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+            <GroupLabel theme={theme} text="Blocked by" />
+            <View style={{ flex: 1 }} />
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Manage blockers"
+              onPress={() => setDependenciesOpen(true)}
+              hitSlop={6}
+            >
+              <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11 }}>Manage</Text>
+            </Pressable>
+          </View>
+          {blockerCards.length === 0 ? (
+            <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11 }}>No blockers.</Text>
+          ) : (
+            blockerCards.map((blocker) => (
+              <Pressable
+                key={blocker.id}
+                accessibilityRole="button"
+                accessibilityLabel={`Open blocker ${blocker.title}`}
+                onPress={() => onOpenCard?.(blocker.id)}
+                style={({ pressed }) => ({
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 8,
+                  paddingVertical: 4,
+                  opacity: pressed ? 0.7 : 1,
+                })}
+              >
+                <Text style={{ flex: 1, minWidth: 0, color: theme.colors.foreground, fontSize: 13 }} numberOfLines={1}>
+                  {blocker.title}
+                </Text>
+                {cardKey(blocker) ? (
+                  <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11, fontFamily: monoFont }} numberOfLines={1}>
+                    {cardKey(blocker)}
+                  </Text>
+                ) : null}
+                <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11 }}>{blocker.archivedAt ? "archived" : "live"}</Text>
+              </Pressable>
+            ))
+          )}
+          {dependentCards.length > 0 ? (
+            <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11 }}>
+              Blocks: <Text style={{ color: theme.colors.foreground }}>{dependentCards.map((dependent) => dependent.title).join(", ")}</Text>
+            </Text>
+          ) : null}
+        </View>
+
+        <View style={{ gap: 4 }}>
           <GroupLabel theme={theme} text="Runs" />
           {card.runs.length === 0 ? (
             <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11 }}>
@@ -661,7 +796,12 @@ export function CardDetailScreen({ theme, host, params, navigation, onOpenCard, 
           card has live work, the footer admits it: Open agent takes the
           accent, Run demotes to a ghost "Run again". Reorder lives on the
           board, not here. */}
-      <View style={{ borderTopWidth: 1, borderTopColor: theme.colors.border, padding: 12 }}>
+      <View style={{ borderTopWidth: 1, borderTopColor: theme.colors.border, padding: 12, gap: 6 }}>
+        {liveBlockers.length > 0 ? (
+          <Text style={{ width: "100%", maxWidth: 600, alignSelf: "center", color: theme.colors.foregroundMuted, fontSize: 11 }}>
+            Blocked by {liveBlockers.map((blocker) => blocker.title).join(", ")}
+          </Text>
+        ) : null}
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, width: "100%", maxWidth: 600, alignSelf: "center" }}>
           {liveAgentId ? (
             <>
@@ -675,21 +815,41 @@ export function CardDetailScreen({ theme, host, params, navigation, onOpenCard, 
               </Pressable>
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel="Run this card again"
+                accessibilityLabel={readyForHandoff ? "Run this card with handoff" : "Run this card again"}
+                accessibilityState={{ disabled: liveBlockers.length > 0 }}
+                disabled={liveBlockers.length > 0}
                 onPress={() => setSpawnOpen(true)}
-                style={{ backgroundColor: theme.colors.surface1, borderWidth: 1, borderColor: theme.colors.border, borderRadius: 8, paddingHorizontal: 12, paddingVertical: 7 }}
+                style={{
+                  backgroundColor: theme.colors.surface1,
+                  borderWidth: 1,
+                  borderColor: theme.colors.border,
+                  borderRadius: 8,
+                  paddingHorizontal: 12,
+                  paddingVertical: 7,
+                  opacity: liveBlockers.length > 0 ? 0.5 : 1,
+                }}
               >
-                <Text style={{ color: theme.colors.foreground, fontSize: 13 }}>Run again</Text>
+                <Text style={{ color: theme.colors.foreground, fontSize: 13 }}>{readyForHandoff ? "Run with handoff" : "Run again"}</Text>
               </Pressable>
             </>
           ) : (
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="Run this card"
+              accessibilityLabel={readyForHandoff ? "Run this card with handoff" : "Run this card"}
+              accessibilityState={{ disabled: liveBlockers.length > 0 }}
+              disabled={liveBlockers.length > 0}
               onPress={() => setSpawnOpen(true)}
-              style={{ backgroundColor: theme.colors.accent, borderRadius: 8, paddingHorizontal: 14, paddingVertical: 7 }}
+              style={{
+                backgroundColor: theme.colors.accent,
+                borderRadius: 8,
+                paddingHorizontal: 14,
+                paddingVertical: 7,
+                opacity: liveBlockers.length > 0 ? 0.5 : 1,
+              }}
             >
-              <Text style={{ color: theme.colors.accentForeground, fontSize: 13, fontWeight: "600" }}>Run</Text>
+              <Text style={{ color: theme.colors.accentForeground, fontSize: 13, fontWeight: "600" }}>
+                {readyForHandoff ? "Run with handoff" : "Run"}
+              </Text>
             </Pressable>
           )}
           <View style={{ flex: 1 }} />
@@ -767,6 +927,7 @@ export function CardDetailScreen({ theme, host, params, navigation, onOpenCard, 
         theme={theme}
         card={card}
         open={spawnOpen}
+        handoff={handoff}
         onOpenChange={setSpawnOpen}
         onSpawned={(cardId, run) => {
           save((current) =>
@@ -788,6 +949,126 @@ export function CardDetailScreen({ theme, host, params, navigation, onOpenCard, 
           return reason;
         }}
       />
+      <Modal
+        title="Manage blockers"
+        icon={<Icon name="Link" size={16} color={theme.colors.foreground} />}
+        open={dependenciesOpen}
+        onOpenChange={setDependenciesOpen}
+      >
+        <Modal.Content scrollable={false} contentContainerStyle={{ padding: 0, gap: 0 }}>
+          <View style={{ flexShrink: 1, padding: 24, paddingTop: 16, gap: 12 }}>
+            <View
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 8,
+                paddingHorizontal: 12,
+                borderRadius: 8,
+                borderWidth: 1,
+                borderColor: theme.colors.border,
+                backgroundColor: theme.colors.surface1,
+              }}
+            >
+              <Icon name="Search" size={14} color={theme.colors.foregroundMuted} />
+              <TextInput
+                value={dependencyQuery}
+                onChangeText={setDependencyQuery}
+                placeholder="Search live cards…"
+                placeholderTextColor={theme.colors.foregroundMuted}
+                autoCapitalize="none"
+                autoCorrect={false}
+                autoFocus
+                accessibilityLabel="Search live cards"
+                style={{ flex: 1, minWidth: 0, color: theme.colors.foreground, paddingVertical: 9, fontSize: 13 }}
+              />
+            </View>
+            <ScrollView style={{ flexShrink: 1, maxHeight: 340 }} keyboardShouldPersistTaps="handled">
+              {filteredDependencyChoices.length === 0 ? (
+                <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12, padding: 10 }}>
+                  {dependencyNeedle ? "No cards match." : "No live cards can block this one."}
+                </Text>
+              ) : null}
+              {filteredDependencyChoices.map((candidate) => {
+                const selected = dependencyDraft.includes(candidate.id);
+                return (
+                  <Pressable
+                    key={candidate.id}
+                    accessibilityRole="checkbox"
+                    accessibilityState={{ checked: selected }}
+                    accessibilityLabel={candidate.title}
+                    onPress={() =>
+                      setDependencyDraft((current) =>
+                        current.includes(candidate.id)
+                          ? current.filter((id) => id !== candidate.id)
+                          : [...current, candidate.id],
+                      )
+                    }
+                    style={({ pressed }) => ({
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 10,
+                      paddingHorizontal: 10,
+                      paddingVertical: 8,
+                      borderRadius: 8,
+                      opacity: pressed ? 0.7 : 1,
+                    })}
+                  >
+                    <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
+                      <Text style={{ color: theme.colors.foreground, fontSize: 13, fontWeight: "500" }} numberOfLines={1}>
+                        {candidate.title}
+                      </Text>
+                      {cardKey(candidate) ? (
+                        <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11, fontFamily: monoFont }} numberOfLines={1}>
+                          {cardKey(candidate)}
+                        </Text>
+                      ) : null}
+                    </View>
+                    {selected ? <Icon name="Check" size={14} color={theme.colors.accent} /> : null}
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+            <View
+              style={{
+                flexDirection: "row",
+                justifyContent: "flex-end",
+                gap: 8,
+                borderTopWidth: 1,
+                borderColor: theme.colors.border,
+                paddingTop: 12,
+              }}
+            >
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Cancel blocker changes"
+                disabled={dependenciesSaving}
+                onPress={() => setDependenciesOpen(false)}
+                style={{ borderWidth: 1, borderColor: theme.colors.border, borderRadius: 8, paddingHorizontal: 14, paddingVertical: 8 }}
+              >
+                <Text style={{ color: theme.colors.foreground, fontSize: 13 }}>Cancel</Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Save blockers"
+                accessibilityState={{ disabled: dependenciesSaving, busy: dependenciesSaving }}
+                disabled={dependenciesSaving}
+                onPress={() => void saveDependencies()}
+                style={{
+                  backgroundColor: theme.colors.accent,
+                  borderRadius: 8,
+                  paddingHorizontal: 16,
+                  paddingVertical: 8,
+                  opacity: dependenciesSaving ? 0.5 : 1,
+                }}
+              >
+                <Text style={{ color: theme.colors.accentForeground, fontSize: 13, fontWeight: "600" }}>
+                  {dependenciesSaving ? "Saving…" : "Save"}
+                </Text>
+              </Pressable>
+            </View>
+          </View>
+        </Modal.Content>
+      </Modal>
     </View>
   );
 }
