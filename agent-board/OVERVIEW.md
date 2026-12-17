@@ -10,6 +10,10 @@ Review opens with a "Waiting on you" group: the standing list of things only you
 
 Finished runs open a Review screen: the queue on the left and the selected run's outcome on the right. The outcome gathers the agent's summary, the files it changed, the tests it reports, CI when the branch has an open pull request, and the decisions it left for you. Inspect opens the agent in Paseo, Continue sends a follow-up to the same agent, and Accept clears the run and finishes its card when no other run is live. The queue advances after each action. Accepting never writes to a tracker and never merges a pull request.
 
+Cards can also depend on other cards. Blockers are picked in card detail, and a blocked card names what it waits on. Once every blocker is accepted, Run with handoff continues in the previous agent's workspace with its summary, changed files and open decisions carried into the prompt. Accepting a card with dependents ready offers to start them from the Review screen. These links are board-local and are never written to a tracker.
+
+A Week | Today toggle collapses the board to today's column beside the rail when you want to focus on one day; the preference persists per host. A Week review screen offers a quiet retrospective on demand: finished cards with their outcome summaries, accepted runs, decisions still open, and what remains on the board, with a Copy as markdown button for the paper journal. Nothing is scheduled.
+
 ## How it works
 
 The board keeps its own local document on the daemon (cards, day stamps, card to agent links). Jira, GitHub, and Linear are read through search, list, and get adapters behind one interface, so keys and pull references resolve to cards and bodies seed the agent prompt. The board never writes back to a tracker; status appears as a read-only badge on the card.
@@ -45,6 +49,7 @@ Requires Paseo 0.15.0 or later on the daemon. Works on desktop and mobile client
 - Gates read fresh tracker state when the board opens, when a card archives, on refresh, and when the app foregrounds or the host reconnects. Each tracker refreshes independently. If a request fails, Review keeps the last available results and shows a warning.
 - A GitHub PR card whose latest run's workspace has the open PR shows the host-polled CI state and review posture on the row and in detail, without spending the GitHub token; cards with no linked workspace keep the token-based fetch.
 - Changed files in an outcome come from read-only git in the run's workspace. A worktree reports the diff against its base branch; a shared checkout reports uncommitted changes, which can include other work. Outcome CI needs a GitHub personal access token and an open pull request for the branch. Accept is undoable from the same undo bar as archive.
+- Dependencies are board-local card links with cycle prevention; a handoff always starts with you.
 - Each issue carries a memo keyed to the issue identity, so it survives archiving and returns when the issue returns. Task cards under one issue share its note; prompt cards keep a note of their own that dies with the card. Edit on the detail screen; a page icon marks noted cards on the board.
 - Chain gates and the chain section come from Linear projects: the project is the chain and blocked-by relations give the order. Jira has no equivalent yet.
 - The composer attachment sources `Attach a Jira issue`, `Attach a GitHub PR`, and `Attach a Linear issue` resolve through the same search adapters, so a snapshot can ride any prompt.

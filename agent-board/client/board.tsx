@@ -60,12 +60,13 @@ export interface BoardScreenProps extends PluginScreenProps {
   onOpenSettings(): void;
   onOpenCard(cardId: string): void;
   onOpenReview(): void;
+  onOpenWeekReview(): void;
 }
 
 /** Past which a slide reads as "a week", in days. */
 const WEEK_SLIDE = 7;
 
-export function BoardScreen({ theme, host, layout, navigation, onOpenSettings, onOpenCard, onOpenReview }: BoardScreenProps) {
+export function BoardScreen({ theme, host, layout, navigation, onOpenSettings, onOpenCard, onOpenReview, onOpenWeekReview }: BoardScreenProps) {
   const board = useBoardDoc();
   const searchIssues = useRpc(issueSearchRpc);
   const searchLinear = useRpc(linearSearchRpc);
@@ -152,6 +153,7 @@ export function BoardScreen({ theme, host, layout, navigation, onOpenSettings, o
   }
 
   const cards = board.values.cards;
+  const focusToday = board.values.focusToday;
   /** Issue keys carrying a note, for the row marker. */
   const noteKeys = useMemo(() => new Set(Object.keys(board.values.cardNotes)), [board.values.cardNotes]);
 
@@ -530,6 +532,12 @@ export function BoardScreen({ theme, host, layout, navigation, onOpenSettings, o
     setStripDay(undefined);
   }
 
+  function changeFocusToday(value: boolean) {
+    void board.setFocusToday(value).then((reason) => {
+      if (reason) setError(`Couldn't save — ${reason}`);
+    });
+  }
+
   function togglePanel(panel: UtilityPanel) {
     regainMoveKeys();
     setOpenPanel((current) => (current === panel ? null : panel));
@@ -784,12 +792,22 @@ export function BoardScreen({ theme, host, layout, navigation, onOpenSettings, o
       week={week}
       today={today}
       focusedDay={stacked ? (stripDay ?? today) : focusedDay}
+      focusToday={focusToday}
       prevCount={prevWeekCount}
       nextCount={nextWeekCount}
+      onFocusTodayChange={changeFocusToday}
       onNavigate={navigate}
       onNavigateDay={navigateDay}
       onThisWeek={showThisWeek}
-      trailing={selectButton}
+      trailing={
+        <>
+          <ToolbarButton theme={theme} label="Open week review" onPress={onOpenWeekReview}>
+            <Icon name="CalendarDays" size={13} color={theme.colors.foregroundMuted} />
+            <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11 }}>Week review</Text>
+          </ToolbarButton>
+          {selectButton}
+        </>
+      }
     />
   );
 
@@ -849,9 +867,9 @@ export function BoardScreen({ theme, host, layout, navigation, onOpenSettings, o
   );
 
   if (stacked) {
-    const shownDay = stripDay ?? today;
-    const shownLive = byDay.get(shownDay) ?? [];
-    const shownDone = doneByDay.get(shownDay) ?? [];
+    const shownDay = focusToday ? today : (stripDay ?? today);
+    const shownLive = focusToday ? columnCards(cards, today) : (byDay.get(shownDay) ?? []);
+    const shownDone = focusToday ? doneOn(cards, today) : (doneByDay.get(shownDay) ?? []);
     return (
       <View style={{ flex: 1, backgroundColor: theme.colors.surface0, flexDirection: "row" }}>
         <View style={{ flex: 1, minWidth: 0 }}>
@@ -862,7 +880,7 @@ export function BoardScreen({ theme, host, layout, navigation, onOpenSettings, o
               emptyBoard
             ) : (
               <>
-                <DayStrip theme={theme} week={week} today={today} selected={shownDay} onSelect={pickStripDay} />
+                {focusToday ? null : <DayStrip theme={theme} week={week} today={today} selected={shownDay} onSelect={pickStripDay} />}
                 <ColumnHeading
                   theme={theme}
                   title={shownDay === today ? "Today" : dayLabel(shownDay)}
@@ -910,6 +928,7 @@ export function BoardScreen({ theme, host, layout, navigation, onOpenSettings, o
             theme={theme}
             week={week}
             today={today}
+            focusToday={focusToday}
             cards={cards}
             available={Math.max(boardWidth - 8, 0)}
             focusedDay={focusedDay}

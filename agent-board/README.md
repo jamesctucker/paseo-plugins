@@ -50,6 +50,16 @@ bullet journal; it never replaces the tracker or the plan.
   (undoable). Board-spawned agents end with a `HANDOFF` closing report (summary, tests,
   decisions); agents linked from elsewhere fall back to their final message. The board
   never runs tests, never writes to a tracker, and never merges a pull request.
+- **Dependencies and handoffs**: cards can declare blockers in card detail (cycle-safe
+  picker). A blocked card disables Run and names its live blockers; once every blocker is
+  accepted, **Run with handoff** continues in the previous agent's workspace with its
+  outcome in the prompt. Accepting a card with handoff-ready dependents offers to start
+  them from the Review screen. Card rows carry quiet Blocked and Handoff chips.
+- **Today focus**: a **Week | Today** toggle collapses the board to today's column beside
+  the rail; the preference persists per host and the full week is one toggle away.
+- **Week review**: an on-demand retrospective from the board header — finished cards with
+  outcome summaries, accepted runs, decisions still open, and what's left on the board.
+  **Copy as markdown** pastes into the paper journal. Nothing is scheduled.
 - **Chains**: a Linear card's detail shows its whole chain — every issue in the project with
   state, in delegation order — so a stalled chain's resume point is one tap away.
 - **Utility rail**: labeled Backlog and Agents buttons sit above the official Jira, GitHub,

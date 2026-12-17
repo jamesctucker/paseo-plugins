@@ -76,9 +76,11 @@ export function WeekToolbar({
   week,
   today,
   focusedDay,
+  focusToday,
   prevCount,
   nextCount,
   trailing,
+  onFocusTodayChange,
   onNavigate,
   onNavigateDay,
   onThisWeek,
@@ -87,9 +89,11 @@ export function WeekToolbar({
   week: string;
   today: string;
   focusedDay: string;
+  focusToday: boolean;
   prevCount: number;
   nextCount: number;
   trailing?: ReactNode;
+  onFocusTodayChange(value: boolean): void;
   onNavigate(delta: number): void;
   onNavigateDay(delta: number): void;
   onThisWeek(): void;
@@ -107,32 +111,78 @@ export function WeekToolbar({
         paddingBottom: 6,
       }}
     >
-      {/* "Go to" keeps the nav arrows' names clear of the MoveBar's slide
-          actions, which are also "Next week" while a move is armed. */}
-      <ToolbarButton theme={theme} label="Go to previous week" onPress={() => onNavigate(-1)}>
-        <Icon name="ChevronsLeft" size={14} color={theme.colors.foreground} />
-        {prevCount > 0 ? <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11 }}>{prevCount}</Text> : null}
-      </ToolbarButton>
-      <ToolbarButton theme={theme} label="Go to previous day" onPress={() => onNavigateDay(-1)}>
-        <Icon name="ChevronLeft" size={14} color={theme.colors.foreground} />
-      </ToolbarButton>
-      <Text style={{ color: theme.colors.foreground, fontSize: 13, fontWeight: "600" }}>
-        {current ? "This week" : formatWeekRange(week)}
-      </Text>
-      {current ? <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>{formatWeekRange(week)}</Text> : null}
-      <ToolbarButton theme={theme} label="Go to next day" onPress={() => onNavigateDay(1)}>
-        <Icon name="ChevronRight" size={14} color={theme.colors.foreground} />
-      </ToolbarButton>
-      <ToolbarButton theme={theme} label="Go to next week" onPress={() => onNavigate(1)}>
-        {nextCount > 0 ? <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11 }}>{nextCount}</Text> : null}
-        <Icon name="ChevronsRight" size={14} color={theme.colors.foreground} />
-      </ToolbarButton>
-      {!current || focusedDay !== today ? (
-        <Pressable accessibilityRole="button" accessibilityLabel={current ? "Back to today" : "Back to this week"} onPress={onThisWeek} hitSlop={6}>
-          <Text style={{ color: theme.colors.accent, fontSize: 12, fontWeight: "600" }}>Today</Text>
-        </Pressable>
-      ) : null}
+      {focusToday ? (
+        <>
+          <Text style={{ color: theme.colors.foreground, fontSize: 13, fontWeight: "600" }}>Today</Text>
+          <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>{dayLabel(today)}</Text>
+        </>
+      ) : (
+        <>
+          {/* "Go to" keeps the nav arrows' names clear of the MoveBar's slide
+              actions, which are also "Next week" while a move is armed. */}
+          <ToolbarButton theme={theme} label="Go to previous week" onPress={() => onNavigate(-1)}>
+            <Icon name="ChevronsLeft" size={14} color={theme.colors.foreground} />
+            {prevCount > 0 ? <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11 }}>{prevCount}</Text> : null}
+          </ToolbarButton>
+          <ToolbarButton theme={theme} label="Go to previous day" onPress={() => onNavigateDay(-1)}>
+            <Icon name="ChevronLeft" size={14} color={theme.colors.foreground} />
+          </ToolbarButton>
+          <Text style={{ color: theme.colors.foreground, fontSize: 13, fontWeight: "600" }}>
+            {current ? "This week" : formatWeekRange(week)}
+          </Text>
+          {current ? <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>{formatWeekRange(week)}</Text> : null}
+          <ToolbarButton theme={theme} label="Go to next day" onPress={() => onNavigateDay(1)}>
+            <Icon name="ChevronRight" size={14} color={theme.colors.foreground} />
+          </ToolbarButton>
+          <ToolbarButton theme={theme} label="Go to next week" onPress={() => onNavigate(1)}>
+            {nextCount > 0 ? <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11 }}>{nextCount}</Text> : null}
+            <Icon name="ChevronsRight" size={14} color={theme.colors.foreground} />
+          </ToolbarButton>
+          {!current || focusedDay !== today ? (
+            <Pressable accessibilityRole="button" accessibilityLabel={current ? "Back to today" : "Back to this week"} onPress={onThisWeek} hitSlop={6}>
+              <Text style={{ color: theme.colors.accent, fontSize: 12, fontWeight: "600" }}>Today</Text>
+            </Pressable>
+          ) : null}
+        </>
+      )}
       <View style={{ flex: 1 }} />
+      <View
+        style={{
+          flexDirection: "row",
+          borderWidth: 1,
+          borderColor: theme.colors.border,
+          borderRadius: 7,
+          backgroundColor: theme.colors.surface1,
+          overflow: "hidden",
+        }}
+      >
+        {[
+          { label: "Week", value: false },
+          { label: "Today", value: true },
+        ].map(({ label, value }, index) => {
+          const selected = focusToday === value;
+          return (
+            <Pressable
+              key={label}
+              accessibilityRole="button"
+              accessibilityLabel={label}
+              accessibilityState={{ selected }}
+              onPress={() => onFocusTodayChange(value)}
+              style={{
+                paddingHorizontal: 10,
+                paddingVertical: 4,
+                borderLeftWidth: index === 0 ? 0 : 1,
+                borderLeftColor: theme.colors.border,
+                backgroundColor: selected ? theme.colors.surface2 : theme.colors.surface1,
+              }}
+            >
+              <Text style={{ color: selected ? theme.colors.foreground : theme.colors.foregroundMuted, fontSize: 12, fontWeight: "600" }}>
+                {label}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </View>
       {trailing}
     </View>
   );
@@ -597,6 +647,7 @@ export interface WeekGridProps {
   /** Monday of the visible week. */
   week: string;
   today: string;
+  focusToday: boolean;
   /** Every card; columns pick out their own. */
   cards: BoardCard[];
   /** Width the grid may occupy; three or four readable days fill the viewport. */
@@ -615,6 +666,7 @@ export function WeekGrid({
   theme,
   week,
   today,
+  focusToday,
   cards,
   available,
   focusedDay,
@@ -625,13 +677,38 @@ export function WeekGrid({
   onOpenCard,
   onDrop,
 }: WeekGridProps) {
-  const days = useMemo(() => weekDays(week), [week]);
+  const days = useMemo(() => (focusToday ? [today] : weekDays(week)), [focusToday, today, week]);
   const layout = dayGridLayout(available);
   const scroller = useRef<ScrollView>(null);
 
   useEffect(() => {
     scroller.current?.scrollTo({ x: focusedDayOffset(days, focusedDay, layout), animated: false });
   }, [days, focusedDay, layout.dayWidth, layout.visibleDays]);
+
+  if (focusToday) {
+    const live = columnCards(cards, today);
+    const done = doneOn(cards, today);
+    return (
+      <View style={{ flex: 1 }}>
+        <DayHeader theme={theme} day={today} weekday="" isToday width={available} done={done.length} />
+        <ScrollView style={{ flex: 1 }} contentContainerStyle={{ flexGrow: 1 }}>
+          <ColumnBody
+            theme={theme}
+            day={today}
+            live={live}
+            done={done}
+            dense={false}
+            droppable={droppable}
+            cleared={live.length === 0 && done.length > 0 ? { done: done.length } : null}
+            renderCard={renderCard}
+            onArchiveAll={onArchiveAll}
+            onOpenCard={onOpenCard}
+            onDrop={(day) => onDrop({ day, rowIndex: null })}
+          />
+        </ScrollView>
+      </View>
+    );
+  }
 
   return (
     <ScrollView
@@ -739,7 +816,7 @@ function Column({
   onArchiveAll,
   onOpenCard,
   onDrop,
-}: Omit<WeekGridProps, "week" | "today" | "available" | "focusedDay" | "onFocusDay"> & {
+}: Omit<WeekGridProps, "week" | "today" | "focusToday" | "available" | "focusedDay" | "onFocusDay"> & {
   day: string | null;
   width: number;
   emphasized: boolean;

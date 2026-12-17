@@ -59,13 +59,15 @@ export const BoardCardSchema = z.object({
 export const boardDoc = defineSettings({
   id: "board",
   scope: "host",
-  version: 12,
+  version: 13,
   schema: z.object({
     cards: z.array(BoardCardSchema).default([]),
     /** Monday of the week the rollover prompt was last answered, so it asks once a week. */
     rolloverAnsweredWeek: z.string().default(""),
     /** Day the earlier-this-week carry prompt was last answered, so it asks once a day. */
     carryAnsweredDay: z.string().default(""),
+    /** Today's focus hides the other days without changing their cards or navigation state. */
+    focusToday: z.boolean().default(false),
     /**
      * Issue-keyed memos (see shared/notes.ts): the note belongs to the issue
      * or PR, not the ephemeral card, so it returns when the issue returns.
@@ -98,7 +100,8 @@ export const boardDoc = defineSettings({
   // restored a separate daily stamp for earlier days within the current week.
   // v11 adds the run's acceptedAt, which rides the schema default, so there
   // is no backfill. v12 adds dependsOn, which also rides the schema default,
-  // so there is no backfill. All but the v4 backfill ride schema defaults:
+  // so there is no backfill. v13 adds focusToday, which rides the schema
+  // default, so there is no backfill. All but the v4 backfill ride schema defaults:
   // every pre-v4 tracker card was a whole-issue task whose title is the issue's.
   migrate: (values, fromVersion) => {
     if (fromVersion >= 9) return values;

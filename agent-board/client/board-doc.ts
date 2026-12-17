@@ -39,6 +39,7 @@ export interface BoardDoc {
    * than once) and should key on card ids, not closure state.
    */
   updateCards(transform: (cards: BoardCard[]) => BoardCard[]): Promise<string | null>;
+  setFocusToday(value: boolean): Promise<string | null>;
   /** Answer the weekly rollover; null when saved, the host's rejection reason otherwise. */
   answerRollover(choice: "monday" | "backlog" | "leave"): Promise<string | null>;
   /** Answer the daily carry-forward prompt for earlier days in this week. */
@@ -66,6 +67,7 @@ export function useBoardDoc(): BoardDoc {
     cards: [],
     rolloverAnsweredWeek: "",
     carryAnsweredDay: "",
+    focusToday: false,
     cardNotes: {},
     dismissedAttention: {},
     manualGates: {},
@@ -149,6 +151,11 @@ export function useBoardDoc(): BoardDoc {
   const updateCards = useCallback(
     async (transform: (cards: BoardCard[]) => BoardCard[]) =>
       mutate((current) => ({ ...current, cards: transform(current.cards) })),
+    [mutate],
+  );
+
+  const setFocusToday = useCallback(
+    async (value: boolean) => mutate((current) => ({ ...current, focusToday: value })),
     [mutate],
   );
 
@@ -276,6 +283,7 @@ export function useBoardDoc(): BoardDoc {
     saveValues,
     saveCards,
     updateCards,
+    setFocusToday,
     answerRollover,
     answerCarry,
     dismissAttention,
