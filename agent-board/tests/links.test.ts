@@ -69,7 +69,7 @@ describe("linkSuggestions", () => {
     expect(linkSuggestions([{ ...pr, archivedAt: "2026-11-09T10:00:00Z" }], agents(matching), {}, noTitles).size).toBe(0);
   });
 
-  it("stays quiet on a card whose latest run is still live", () => {
+  it("stays quiet on a card with any live run", () => {
     const busy = agent({ id: "live", title: "something else" });
     const withLive = { ...pr, runs: [{ agentId: "live" }] };
     const agents = new Map([
@@ -77,6 +77,8 @@ describe("linkSuggestions", () => {
       [matching.id, matching],
     ]);
     expect(linkSuggestions([withLive], agents, {}, noTitles).size).toBe(0);
+    const rerun = { ...pr, runs: [...withLive.runs, { agentId: "newer" }] };
+    expect(linkSuggestions([rerun], agents, {}, noTitles).size).toBe(0);
     expect(linkSuggestions([withLive], new Map([...agents, ["live", { ...busy, status: "idle" }]]), {}, noTitles).get("c1")?.length).toBe(1);
   });
 });

@@ -18,16 +18,25 @@ import {
   linearStatusesRpc,
   prCheckoutRpc,
   spawnPathCheckRpc,
+  spawnProviderRpc,
+  sealCredentialRpc,
 } from "./shared/contracts";
+import { createVault, protectedDoc } from "./server/credentials";
 import { createHandlers, settingsStore } from "./server/handlers";
 
 export default function contribute(server: PluginServerContext) {
-  const jiraConfig = server.registerSettings(jiraConfigDoc);
-  const githubConfig = server.registerSettings(githubConfigDoc);
-  const linearConfig = server.registerSettings(linearConfigDoc);
-  server.registerSettings(boardDoc);
+  const vault = createVault();
+  const jiraConfig = server.registerSettings(protectedDoc(vault, jiraConfigDoc));
+  const githubConfig = server.registerSettings(protectedDoc(vault, githubConfigDoc));
+  const linearConfig = server.registerSettings(protectedDoc(vault, linearConfigDoc));
+  const board = server.registerSettings(boardDoc);
 
-  const handlers = createHandlers(settingsStore(jiraConfig), settingsStore(githubConfig), settingsStore(linearConfig));
+  const handlers = createHandlers(
+    settingsStore(jiraConfig), settingsStore(githubConfig), settingsStore(linearConfig), settingsStore(board), vault,
+  );
+  server.handle(sealCredentialRpc, ({ channel, secret, domain, email }) => ({
+    credential: vault.seal(channel, secret, { domain, email }),
+  }));
   server.handle(issueSearchRpc, handlers.jira.search);
   server.handle(issueListRpc, handlers.jira.list);
   server.handle(issueGetRpc, handlers.jira.get);
@@ -44,6 +53,7 @@ export default function contribute(server: PluginServerContext) {
   server.handle(linearChainRpc, handlers.linear.chain);
   server.handle(boardStopRpc, handlers.board.stop);
   server.handle(boardCapabilitiesRpc, handlers.board.capabilities);
+  server.handle(spawnProviderRpc, handlers.spawn.provider);
   server.handle(spawnPathCheckRpc, handlers.spawn.pathCheck);
   return () => {};
 }

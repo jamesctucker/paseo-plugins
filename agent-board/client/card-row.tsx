@@ -4,8 +4,9 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import type { BoardCard } from "../shared/settings";
 import type { PrSignal } from "../shared/pr-signal";
-import { formatElapsed } from "../shared/day";
+import { useElapsed } from "./clock";
 import { Chip, PulseDot, SourceTag, agentLabel, monoFont, sourceGlyph, statusColor, useReduceMotion } from "./ui";
+import { laneOf } from "../shared/lanes";
 import type { AgentEntry } from "./agent-directory";
 
 /**
@@ -30,7 +31,6 @@ export interface CardRowProps {
   card: BoardCard;
   agent: AgentEntry | null;
   runStartedAt: number | null;
-  now: number;
   /** Picked up for a move, or selected: the card reads as in-hand. */
   active: boolean;
   compact: boolean;
@@ -60,7 +60,6 @@ export function CardRow({
   card,
   agent,
   runStartedAt,
-  now,
   active,
   compact,
   dense = false,
@@ -143,7 +142,7 @@ export function CardRow({
   // A day column has no room for the owner; the repo and number still name the pull.
   const repoName = dense ? (card.github?.repo.split("/").pop() ?? card.github?.repo) : card.github?.repo;
   const keyText = grouped ? null : card.source === "github" ? repoName : card.jiraKey ?? null;
-  const chipBody = liveChip(theme, card, agent, runStartedAt, now);
+  const chipBody = liveChip(theme, agent, runStartedAt);
   const chip = agent && onOpenAgent && chipBody ? (
     <Pressable accessibilityRole="button" accessibilityLabel="Open agent" onPress={onOpenAgent} hitSlop={6}>
       {chipBody}
@@ -293,23 +292,22 @@ export function CardRow({
 
 function liveChip(
   theme: PluginTheme,
-  card: BoardCard,
   agent: AgentEntry | null,
   runStartedAt: number | null,
-  now: number,
 ) {
   if (!agent) return null;
-  if (agent.requiresAttention) {
+  if (laneOf(agent) !== "running") {
     return <Chip theme={theme} text={agentLabel(agent)} color={statusColor(theme, agent.attentionReason ?? "finished")} />;
   }
-  if (agent.status === "running" || agent.status === "initializing") {
-    const elapsed = runStartedAt ? formatElapsed(runStartedAt, now) : "just now";
-    return (
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
-        <PulseDot color={theme.colors.accent} />
-        <Chip theme={theme} text={elapsed} color={theme.colors.accent} />
-      </View>
-    );
-  }
-  return null;
+  return <RunningChip theme={theme} startedAt={runStartedAt ?? Date.now()} />;
+}
+
+function RunningChip({ theme, startedAt }: { theme: PluginTheme; startedAt: number }) {
+  const elapsed = useElapsed(startedAt);
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
+      <PulseDot color={theme.colors.accent} />
+      <Chip theme={theme} text={elapsed} color={theme.colors.accent} />
+    </View>
+  );
 }

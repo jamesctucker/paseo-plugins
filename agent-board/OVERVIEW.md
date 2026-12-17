@@ -1,6 +1,6 @@
 # Agent Board
 
-Agent Board is a full-week execution board for one person. The main pane shows three readable day columns in a typical window and four on wide screens, with horizontal navigation across Monday through Sunday. Cards come from Jira, GitHub, or Linear, or are written as prompts. A utility rail opens a shared side panel for the Backlog or for board-spawned agents grouped into Running and Review. It is an execution surface, not a tracker mirror and not a planning app.
+Agent Board is a full-week execution board for one person. The main pane shows three readable day columns in a typical window and four on wide screens, with horizontal navigation across Monday through Sunday. Cards come from Jira, GitHub, or Linear, or are written as prompts. A utility rail opens a shared side panel for the Backlog or for agents linked to active cards, grouped into Running and Review. It is an execution surface, not a tracker mirror and not a planning app.
 
 Every card is a task. When one issue fans out to several agents, each task gets its own card, and cards that share an issue render together under a small issue header. Add tasks from a card's detail screen, or with quick-add syntax like `PROJ-142: fix the retry logic`. Tasks archive one by one; a group action closes out the whole issue.
 
@@ -14,7 +14,7 @@ The board keeps its own local document on the daemon (cards, day stamps, card to
 
 The utility rail at the board's right edge combines labeled Backlog and Agents buttons with official Jira, GitHub, and Linear brand icons. One supporting panel opens at a time, docked beside the board on desktop and overlaid as a drawer on compact screens. Each brand icon opens its channel sheet: assigned Jira issues, open pull requests assigned to, created by, or awaiting review from you, or your assigned Linear issues. Compact layouts use a strip of day chips for the week.
 
-Running a card opens a short form: workspace, prompt, model, and thinking level, with one Run button at the bottom. The workspace defaults to your most recent one; its picker also offers a repo path (checked before anything is created) or, for GitHub pull request cards, a fresh worktree checked out at the pull request. The prompt is pre-seeded with the issue context, so you can shape the first message before anything runs. Each tracker spawns on its own model lane (a work model for Jira, a personal model for Linear, a fallback for everything else), configured in settings. The form can override the model and, when the model offers levels, its thinking level for that one run. On desktop, Cmd+Enter runs. Linear cards carry their `Route:` doctrine line as a badge, and running a creative or unrouted card asks once first. The card then mirrors its agent's live state, including elapsed time, and finished agents land in Review for a verdict.
+Running a card opens a short form: workspace, prompt, model, and thinking level, with one Run button at the bottom. The workspace defaults to the card’s last active workspace or a new one for a fresh card. The picker also offers a repo path (checked before anything is created) or, for GitHub pull request cards, a fresh worktree checked out at the pull request. The prompt is pre-seeded with the issue context, so you can shape the first message before anything runs. Each tracker spawns on its own model lane (a work model for Jira, a personal model for Linear, a fallback for everything else), configured in settings. The form can override the model and, when the model offers levels, its thinking level for that one run. On desktop, Cmd+Enter runs. Linear cards carry their `Route:` doctrine line as a badge, and running a creative or unrouted card asks once first. The card then mirrors its agent's live state, including elapsed time, and finished agents land in Review for a verdict.
 
 A Linear card's detail screen shows its chain: every issue in its Linear project with state, in delegation order, so the resume point is one tap away.
 
@@ -24,19 +24,21 @@ Each Monday the board asks once what to do with unfinished cards planned before 
 
 Open Settings, Plugins, Agent Board to configure:
 
-- **Site domain**: your Atlassian site domain, for example `acme`, or a full host when self-hosted.
-- **Email and API token**: an Atlassian API token for that account. The token stays on the daemon.
+- **Site domain**: your Atlassian site domain, for example `acme`, or the exact hostname configured in the daemon’s `AGENT_BOARD_JIRA_HOST` environment variable for a custom site. Jira requires HTTPS without an explicit port.
+- **Email and API token**: an Atlassian API token for that account.
 - **Assigned JQL**: optional override of the default assigned-to-me list.
-- **GitHub personal access token**: a token with repo scope. The token stays on the daemon.
-- **Linear API key**: a Linear personal API key. The key stays on the daemon.
+- **GitHub personal access token**: a token with repo scope.
+- **Linear API key**: a Linear personal API key.
 - **Spawn providers**: the `provider/model` per lane: one for Jira cards (the work lane), one for Linear cards (the personal lane), and a fallback for prompt and GitHub cards, for example `opencode/deepseek/deepseek-flash`.
+
+The daemon encrypts tracker credentials on first use. Settings opens with blank credential fields. Leave a field blank to keep its saved value, enter a replacement or select Remove and save. The daemon user can access the private key stored under its Paseo home. The Run form requests just the model for your card and labels external tracker content in the editable prompt. Open permission requests in the agent to review the full operation.
 
 Requires Paseo 0.15.0 or later on the daemon. Works on desktop and mobile clients.
 
 ## Capabilities and limits
 
 - Quick-add accepts a Jira or Linear key (`PROJ-142`, `ENG-5`), a GitHub pull reference (`owner/repo#123` or a pull URL), or plain text as a prompt card. Append a colon and a task name (`PROJ-142: fix the retry logic`) to add a named task under the issue. Bare keys try Jira first, then Linear; pull references resolve to the real PR title when the GitHub channel is configured. Prefix with `!` to write a manual "Waiting on you" reminder instead of a card. Cards land in the Backlog; the Backlog never reminds you about itself.
-- Gates read fresh tracker state when the board opens, when a card archives, on refresh, and when the app foregrounds or the host reconnects. They need the matching channel configured; an unconfigured or unreachable channel simply contributes no gates.
+- Gates read fresh tracker state when the board opens, when a card archives, on refresh, and when the app foregrounds or the host reconnects. Each tracker refreshes independently. If a request fails, Review keeps the last available results and shows a warning.
 - A GitHub PR card whose latest run's workspace has the open PR shows the host-polled CI state and review posture on the row and in detail, without spending the GitHub token; cards with no linked workspace keep the token-based fetch.
 - Each issue carries a memo keyed to the issue identity, so it survives archiving and returns when the issue returns. Task cards under one issue share its note; prompt cards keep a note of their own that dies with the card. Edit on the detail screen; a page icon marks noted cards on the board.
 - Chain gates and the chain section come from Linear projects: the project is the chain and blocked-by relations give the order. Jira has no equivalent yet.

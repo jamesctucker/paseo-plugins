@@ -1,3 +1,4 @@
+import { trackerRequest } from "./tracker-http";
 import type { IssueAdapter, IssueSummary } from "../shared/tracker";
 import { adfToMarkdown } from "./adf";
 
@@ -40,13 +41,34 @@ const SEARCH_FIELDS = [
   "priority",
 ].join(",");
 
+const JIRA_HOST = /^([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)\.atlassian\.net$/;
+
+function invalidDomain(): JiraApiError {
+  return new JiraApiError(
+    "Jira domain must be one atlassian.net site or the host set in AGENT_BOARD_JIRA_HOST.",
+  );
+}
+
 function apiBase(domain: string): string {
-  // The field accepts a bare site name, a bare host, or a pasted URL; keep
-  // only the hostname so a pasted scheme does not double up.
-  const raw = domain.trim().replace(/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//, "").split(/[/?#]/)[0];
-  if (!raw) throw new JiraApiError("No Jira domain configured. Open the Agent Board settings.");
-  const host = raw.includes(".") ? raw : `${raw}.atlassian.net`;
-  return `https://${host}`;
+  const input = domain.trim();
+  if (!input) throw new JiraApiError("No Jira domain configured. Open the Agent Board settings.");
+
+  // Parse the authority without URL normalization: an explicit :443 must be
+  // rejected just like any other port, and userinfo must never be discarded.
+  const hasScheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(input);
+  if (hasScheme && !/^https:\/\//i.test(input)) throw invalidDomain();
+  const remainder = hasScheme ? input.slice(input.indexOf("://") + 3) : input;
+  const authority = remainder.split(/[/?#]/)[0];
+  if (!authority || /[@:\\]/.test(authority)) throw invalidDomain();
+
+  const candidate = !hasScheme && !authority.includes(".") ? `${authority}.atlassian.net` : authority;
+  const trustedHost = process.env.AGENT_BOARD_JIRA_HOST?.trim().toLowerCase();
+  if (trustedHost && /^[a-z0-9.-]+$/.test(trustedHost) && candidate.toLowerCase() === trustedHost) {
+    return `https://${trustedHost}`;
+  }
+  const match = JIRA_HOST.exec(candidate.toLowerCase());
+  if (!match) throw invalidDomain();
+  return `https://${match[1]}.atlassian.net`;
 }
 
 /** JQL string literals are double-quoted; embedded quotes are escaped twice. */
@@ -83,35 +105,23 @@ export function createJiraAdapter(
   }
 
   async function rest<T>(path: string, init?: RequestInit): Promise<T> {
-    let response: Response;
-    try {
-      response = await request(`${base}${path}`, {
-        ...init,
-        headers: {
-          Authorization: auth,
-          Accept: "application/json",
-          "Content-Type": "application/json",
-          ...(init?.headers ?? {}),
-        },
-      });
-    } catch (cause) {
-      // Node fetch wraps DNS/TLS/URL failures in a generic "fetch failed";
-      // unwrap the cause so the message says which host was unreachable.
-      const reason =
-        cause instanceof Error
-          ? cause.cause instanceof Error
-            ? cause.cause.message
-            : cause.message
-          : String(cause);
-      throw new JiraApiError(`Could not reach Jira at ${base}: ${reason}`);
-    }
-    if (response.status === 401 || response.status === 403) {
-      throw new JiraApiError("Jira rejected the token. Check the email and API token in settings.");
-    }
-    if (!response.ok) {
-      throw new JiraApiError(`Jira request failed with HTTP ${response.status}`);
-    }
-    return (await response.json()) as T;
+    return trackerRequest(request, `${base}${path}`, {
+      ...init,
+      headers: {
+        Authorization: auth,
+        Accept: "application/json",
+        "Content-Type": "application/json",
+        ...(init?.headers ?? {}),
+      },
+    }, (reason) => new JiraApiError(`Could not reach Jira at ${base}: ${reason}`), async (response) => {
+      if (response.status === 401 || response.status === 403) {
+        throw new JiraApiError("Jira rejected the token. Check the email and API token in settings.");
+      }
+      if (!response.ok) {
+        throw new JiraApiError(`Jira request failed with HTTP ${response.status}`);
+      }
+      return (await response.json()) as T;
+    });
   }
 
   /**

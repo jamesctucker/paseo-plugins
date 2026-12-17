@@ -9,20 +9,12 @@ import { usePaseo } from "@getpaseo/plugin/client";
  * lingers 30 seconds before releasing, so reopening the board is instant.
  */
 
-export interface PermissionActionLite {
-  id: string;
-  label: string;
-  behavior: "allow" | "deny";
-  variant?: string;
-}
-
 /** Structural slice of the protocol's AgentPermissionRequest; no import. */
 export interface PermissionRequestLite {
   id: string;
   kind: string;
   name?: string;
   title?: string;
-  actions?: PermissionActionLite[];
 }
 
 export interface AgentEntry {

@@ -116,6 +116,36 @@ describe("createGitHubAdapter", () => {
     );
   });
 
+  it("uses abort signals and refuses redirects on searches and the scope probe", async () => {
+    const request = vi.fn(async () => jsonResponse({ items: [] }));
+    const adapter = createGitHubAdapter(config, request as unknown as typeof fetch);
+    await adapter.listAssigned();
+    expect(request).toHaveBeenCalledTimes(4);
+    for (const call of request.mock.calls) {
+      const init = (call as unknown as [string, RequestInit])[1];
+      expect(init.redirect).toBe("error");
+      expect(init.signal).toBeInstanceOf(AbortSignal);
+    }
+  });
+
+  it("aborts a stalled request after the bounded timeout", async () => {
+    vi.useFakeTimers();
+    try {
+      const request = vi.fn((_url: unknown, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
+        }),
+      );
+      const adapter = createGitHubAdapter(config, request as unknown as typeof fetch);
+      const pending = adapter.search("pump");
+      const rejection = expect(pending).rejects.toThrow(/timed out after 10 seconds/i);
+      await vi.advanceTimersByTimeAsync(10_000);
+      await rejection;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("turns an empty list from a public_repo-scoped token into a scope error", async () => {
     const request = vi.fn(async (url: unknown) =>
       String(url).includes("/user")
@@ -178,6 +208,41 @@ describe("reviewGates", () => {
     const adapter = createGitHubAdapter(config, request as unknown as typeof fetch);
     const gates = await adapter.reviewGates();
     expect(gates.changesRequested).toEqual([]);
+  });
+
+  it("reads review decisions with at most three calls in flight", async () => {
+    const authored = Array.from({ length: 8 }, (_, index) => prItem({ number: index + 1 }));
+    let active = 0;
+    let maximumActive = 0;
+    let reviewCalls = 0;
+    const request = vi.fn(async (url: string) => {
+      if (url.includes("review-requested")) return jsonResponse({ items: [] });
+      if (url.includes("author%3A%40me")) return jsonResponse({ items: authored });
+      if (url.includes("/reviews")) {
+        reviewCalls++;
+        active++;
+        maximumActive = Math.max(maximumActive, active);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        active--;
+        return jsonResponse([]);
+      }
+      throw new Error(`unexpected url: ${url}`);
+    });
+    const adapter = createGitHubAdapter(config, request as unknown as typeof fetch);
+    await adapter.reviewGates();
+    expect(reviewCalls).toBe(8);
+    expect(maximumActive).toBe(3);
+  });
+
+  it("propagates review decision failures instead of converting them to pending", async () => {
+    const request = vi.fn(async (url: string) => {
+      if (url.includes("review-requested")) return jsonResponse({ items: [] });
+      if (url.includes("author%3A%40me")) return jsonResponse({ items: [prItem({ number: 3 })] });
+      if (url.includes("/pulls/3/reviews")) return jsonResponse({}, 503);
+      throw new Error(`unexpected url: ${url}`);
+    });
+    const adapter = createGitHubAdapter(config, request as unknown as typeof fetch);
+    await expect(adapter.reviewGates()).rejects.toThrow("GitHub request failed with HTTP 503");
   });
 
   it("includes review-requested PRs in the sheet listing", async () => {

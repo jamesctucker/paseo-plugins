@@ -45,18 +45,18 @@ function Counts({ theme, counts }: { theme: PluginTheme; counts: Record<Lane, nu
   );
 }
 
-function BoardItem({ theme, currentScreen, openScreen }: PluginSidebarItemProps) {
+function BoardItem({ theme, host, currentScreen, openScreen }: PluginSidebarItemProps) {
   // This item is always mounted, which keeps the shared agent directory and
   // the gate cache warm: the counts stay live and the board opens on warm data.
   const { agents } = useAgentDirectory();
   const board = useBoardDoc();
-  const gatesApi = useGates(board);
+  const gatesApi = useGates(board, host.id);
   const counts = useMemo(() => {
-    const counts = laneCounts(board.values.cards, agents);
+    const counts = laneCounts(board.values.cards, agents, board.values.dismissedAttention);
     // Gates are needs-you items: chain stalls, not-Done nags, review asks,
     // and manual reminders all wait on the user, not on an agent.
     return { ...counts, needsYou: counts.needsYou + gatesApi.gates.length };
-  }, [board.values.cards, agents, gatesApi.gates]);
+  }, [board.values.cards, board.values.dismissedAttention, agents, gatesApi.gates]);
   return (
     <SidebarRow
       icon={BOARD_ICON}

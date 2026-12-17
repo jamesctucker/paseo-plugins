@@ -5,8 +5,7 @@ import { DEFAULT_SPAWN_SPEC, WORK_SPAWN_SPEC } from "./provider";
 /**
  * Board persistence lives in host-scoped settings documents: daemon-side JSON
  * that survives restarts and reloads, so the board owns its data without a
- * private database. Two documents: the board itself, and the Jira/token config
- * the settings screen edits.
+ * private database. The board and each tracker have separate documents.
  */
 
 export const CardRunSchema = z.object({
@@ -115,13 +114,16 @@ export const boardDoc = defineSettings({
   },
 });
 
+// Only authenticated ciphertext may travel through host settings. An empty
+// string represents a tracker with no credential configured.
+export const credentialSchema = z.string().regex(/^v1\.[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{22}$/);
+
 export const linearConfigDoc = defineSettings({
   id: "linear-config",
   scope: "host",
-  version: 2,
-  schema: z.object({
-    /** Personal API key, sent verbatim as the Authorization header. */
-    apiKey: z.string().default(""),
+  version: 3,
+  schema: z.strictObject({
+    credential: credentialSchema.or(z.literal("")).default(""),
     /**
      * Spawn lane for Linear cards (personal lane; amendment decision 8).
      * Falls back to the Jira doc's global spawnProvider when empty.
@@ -137,12 +139,12 @@ export const linearConfigDoc = defineSettings({
 export const jiraConfigDoc = defineSettings({
   id: "jira-config",
   scope: "host",
-  version: 3,
-  schema: z.object({
-    /** e.g. `acme` or a full host when self-hosted. */
+  version: 4,
+  schema: z.strictObject({
+    /** e.g. `acme` or an explicitly trusted self-hosted domain. */
     domain: z.string().default(""),
     email: z.string().default(""),
-    token: z.string().default(""),
+    credential: credentialSchema.or(z.literal("")).default(""),
     /** Overrides the default assigned-to-me JQL when non-empty. */
     jql: z.string().default(""),
     /**
@@ -169,10 +171,9 @@ export const jiraConfigDoc = defineSettings({
 export const githubConfigDoc = defineSettings({
   id: "github-config",
   scope: "host",
-  version: 1,
-  schema: z.object({
-    /** PAT with repo scope; api.github.com only, kept daemon-side. */
-    token: z.string().default(""),
+  version: 2,
+  schema: z.strictObject({
+    credential: credentialSchema.or(z.literal("")).default(""),
   }),
 });
 

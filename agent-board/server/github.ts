@@ -1,3 +1,4 @@
+import { trackerRequest } from "./tracker-http";
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import path from "node:path";
@@ -46,6 +47,8 @@ interface GitHubReview {
   submitted_at?: string;
 }
 
+type ReviewDecision = "changes_requested" | "approved" | "pending";
+
 /** One PR that needs the user's review action (amendment 2026-11-06). */
 export interface PrGateRef {
   repo: string;
@@ -60,6 +63,7 @@ export interface GitHubAdapter extends IssueAdapter {
 }
 
 const API = "https://api.github.com";
+const REVIEW_PARALLELISM = 3;
 
 /** `owner/repo#123` — the same shape quick-add parses. */
 const PR_KEY = /^([\w.-]+\/[\w.-]+)#(\d+)$/;
@@ -91,26 +95,21 @@ export function createGitHubAdapter(
   const auth = `Bearer ${config.token.trim()}`;
 
   async function rest<T>(path: string): Promise<T> {
-    let response: Response;
-    try {
-      response = await request(`${API}${path}`, {
-        headers: {
-          Authorization: auth,
-          Accept: "application/vnd.github+json",
-          "X-GitHub-Api-Version": "2022-11-28",
-        },
-      });
-    } catch (cause) {
-      const reason = cause instanceof Error ? cause.message : String(cause);
-      throw new GitHubApiError(`Could not reach GitHub: ${reason}`);
-    }
-    if (response.status === 401 || response.status === 403) {
-      throw new GitHubApiError("GitHub rejected the token. Check the token in settings.");
-    }
-    if (!response.ok) {
-      throw new GitHubApiError(`GitHub request failed with HTTP ${response.status}`);
-    }
-    return (await response.json()) as T;
+    return trackerRequest(request, `${API}${path}`, {
+      headers: {
+        Authorization: auth,
+        Accept: "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+      },
+    }, (reason) => new GitHubApiError(`Could not reach GitHub: ${reason}`), async (response) => {
+      if (response.status === 401 || response.status === 403) {
+        throw new GitHubApiError("GitHub rejected the token. Check the token in settings.");
+      }
+      if (!response.ok) {
+        throw new GitHubApiError(`GitHub request failed with HTTP ${response.status}`);
+      }
+      return (await response.json()) as T;
+    });
   }
 
   /**
@@ -121,10 +120,16 @@ export function createGitHubAdapter(
    * inherently repo-scoped, so the probe skips them.
    */
   async function assertRepoScope(): Promise<void> {
-    const response = await request(`${API}/user`, {
-      headers: { Authorization: auth, Accept: "application/vnd.github+json" },
-    });
-    const scopes = response.headers.get("x-oauth-scopes");
+    const scopes = await trackerRequest(
+      request,
+      `${API}/user`,
+      { headers: { Authorization: auth, Accept: "application/vnd.github+json" } },
+      (reason) => new GitHubApiError(`Could not reach GitHub: ${reason}`),
+      async (response) => {
+        await response.body?.cancel();
+        return response.headers.get("x-oauth-scopes");
+      },
+    );
     if (scopes === null) return;
     const granted = scopes.split(",").map((scope) => scope.trim());
     if (!granted.includes("repo")) {
@@ -166,7 +171,7 @@ export function createGitHubAdapter(
    * state), then any approval, then pending. Authored PRs are few, so the
    * per-PR reviews call stays cheap at gate-recompute cadence.
    */
-  async function reviewDecision(repo: string, number: number): Promise<"changes_requested" | "approved" | "pending"> {
+  async function reviewDecision(repo: string, number: number): Promise<ReviewDecision> {
     const reviews = await rest<GitHubReview[]>(`/repos/${repo}/pulls/${number}/reviews?per_page=100`);
     const latest = new Map<string, GitHubReview>();
     for (const review of reviews) {
@@ -250,11 +255,24 @@ export function createGitHubAdapter(
         searchPulls("type:pr state:open author:@me", 25),
       ]);
       const changesRequested: PrGateRef[] = [];
-      // Cap the fan-out: authored open PRs are few, and each costs one call.
-      for (const item of authored.slice(0, 10)) {
-        const repo = repoOf(item);
-        const decision = await reviewDecision(repo, item.number).catch(() => "pending" as const);
-        if (decision === "changes_requested") changesRequested.push(toGateRef(item));
+      const candidates = authored.slice(0, 10);
+      const decisions: ReviewDecision[] = [];
+      let nextIndex = 0;
+
+      // A failed decision rejects reviewGates so callers keep their last good
+      // gates instead of replacing a real changes-requested state with pending.
+      async function readDecisions(): Promise<void> {
+        while (nextIndex < candidates.length) {
+          const index = nextIndex++;
+          const item = candidates[index];
+          decisions[index] = await reviewDecision(repoOf(item), item.number);
+        }
+      }
+      await Promise.all(
+        Array.from({ length: Math.min(REVIEW_PARALLELISM, candidates.length) }, () => readDecisions()),
+      );
+      for (const [index, item] of candidates.entries()) {
+        if (decisions[index] === "changes_requested") changesRequested.push(toGateRef(item));
       }
       return {
         reviewRequested: requested.map(toGateRef),

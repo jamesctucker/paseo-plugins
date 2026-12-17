@@ -1,87 +1,141 @@
+import { settingsRpc } from "@getpaseo/plugin";
 import { useState } from "react";
 import { Text, View } from "react-native";
-import type { PluginSurfaceProps } from "@getpaseo/plugin/client";
-import { useSettings } from "@getpaseo/plugin/client";
-import {
-  SettingsAction,
-  SettingsCard,
-  SettingsInput,
-  SettingsSection,
-} from "@getpaseo/plugin/client/ui";
-import { githubConfigDoc, jiraConfigDoc, linearConfigDoc, type GitHubConfig, type JiraConfig, type LinearConfig } from "../shared/settings";
+import type { PluginSurfaceProps, SettingsState } from "@getpaseo/plugin/client";
+import { useRpc, useSettings } from "@getpaseo/plugin/client";
+import { SettingsAction, SettingsCard, SettingsInput, SettingsSection } from "@getpaseo/plugin/client/ui";
+import type { z } from "zod";
+import { sealCredentialRpc } from "../shared/contracts";
+import { githubConfigDoc, jiraConfigDoc, linearConfigDoc } from "../shared/settings";
 
-/**
- * Channel token config. SettingsInput keeps drafts local until Save, so a
- * stale revision never clobbers a concurrent edit from another client.
- */
+type Ready<S extends z.ZodType> = Extract<SettingsState<S>, { status: "ready" }>;
+type Sources = {
+  jira: Ready<typeof jiraConfigDoc.schema>;
+  github: Ready<typeof githubConfigDoc.schema>;
+  linear: Ready<typeof linearConfigDoc.schema>;
+};
 
-export function ConfigScreen({ theme }: PluginSurfaceProps) {
+export function ConfigScreen({ theme, host }: PluginSurfaceProps) {
   const jira = useSettings(jiraConfigDoc);
   const github = useSettings(githubConfigDoc);
   const linear = useSettings(linearConfigDoc);
-  const [jiraDraft, setJiraDraft] = useState<JiraConfig | null>(null);
-  const [githubDraft, setGithubDraft] = useState<GitHubConfig | null>(null);
-  const [linearDraft, setLinearDraft] = useState<LinearConfig | null>(null);
-  const [saved, setSaved] = useState(false);
-  const [failed, setFailed] = useState(false);
+  if (jira.status !== "ready" || github.status !== "ready" || linear.status !== "ready") {
+    const loading = [jira, github, linear].some((s) => s.status === "loading");
+    return (
+      <Text style={{ color: loading ? theme.colors.foregroundMuted : theme.colors.statusDanger, padding: 16 }}>
+        {loading ? "Loading settings…" : "Could not load tracker settings. Check the host connection and credential key."}
+      </Text>
+    );
+  }
+  return <ConfigForm key={host.id} jira={jira} github={github} linear={linear} />;
+}
 
-  const jiraValues = jira.status === "ready" ? jira.values : null;
-  const githubValues = github.status === "ready" ? github.values : null;
-  const linearValues = linear.status === "ready" ? linear.values : null;
-  const jiraCurrent = jiraDraft ?? jiraValues;
-  const githubCurrent = githubDraft ?? githubValues;
-  const linearCurrent = linearDraft ?? linearValues;
-  const dirty =
-    (jiraDraft !== null && JSON.stringify(jiraDraft) !== JSON.stringify(jiraValues)) ||
-    (githubDraft !== null && JSON.stringify(githubDraft) !== JSON.stringify(githubValues)) ||
-    (linearDraft !== null && JSON.stringify(linearDraft) !== JSON.stringify(linearValues));
+const writes = {
+  jira: settingsRpc(jiraConfigDoc.id).write,
+  github: settingsRpc(githubConfigDoc.id).write,
+  linear: settingsRpc(linearConfigDoc.id).write,
+};
 
-  function jiraField<K extends keyof JiraConfig>(key: K): {
-    initialValue: string;
-    onChangeText(text: string): void;
-  } {
+function ConfigForm({ jira, github, linear }: Sources) {
+  const write = { jira: useRpc(writes.jira), github: useRpc(writes.github), linear: useRpc(writes.linear) };
+  const seal = useRpc(sealCredentialRpc);
+  const [saving, setSaving] = useState(false);
+  const [message, setMessage] = useState("");
+  const [attempt, setAttempt] = useState(0);
+  const [jiraDraft, setJira] = useState(jira.values);
+  const [linearDraft, setLinear] = useState(linear.values);
+  // Pin each revision to the displayed values. A change in a second window
+  // must cause a conflict rather than authorizing a stale save.
+  const [base, setBase] = useState({
+    jira: { revision: jira.revision, values: jira.values },
+    github: { revision: github.revision, values: github.values },
+    linear: { revision: linear.revision, values: linear.values },
+  });
+  const [edits, setEdits] = useState<Partial<Record<keyof Sources, string | null>>>({});
+  const siteChanged = jiraDraft.domain.trim() !== base.jira.values.domain.trim()
+    || jiraDraft.email.trim() !== base.jira.values.email.trim();
+  const needsToken = siteChanged && !!base.jira.values.credential && edits.jira === undefined;
+  const changed = {
+    jira: JSON.stringify(jiraDraft) !== JSON.stringify(base.jira.values),
+    linear: JSON.stringify(linearDraft) !== JSON.stringify(base.linear.values),
+    github: false,
+  };
+  const dirty = changed.jira || changed.linear || Object.keys(edits).length > 0;
+
+  function jiraField(key: Exclude<keyof typeof jiraDraft, "credential">) {
     return {
-      initialValue: jiraCurrent ? String(jiraCurrent[key]) : "",
+      initialValue: jiraDraft[key],
+      disabled: saving,
       onChangeText: (text: string) => {
-        setSaved(false);
-        setJiraDraft({ ...(jiraCurrent ?? jiraDefaults()), [key]: text } as JiraConfig);
+        setMessage("");
+        setJira({ ...jiraDraft, [key]: text });
       },
     };
   }
 
-  const githubTokenField = {
-    initialValue: githubCurrent?.token ?? "",
-    onChangeText: (text: string) => {
-      setSaved(false);
-      setGithubDraft({ token: text });
-    },
-  };
+  function credentialField(channel: keyof Sources, label: string) {
+    const configured = Boolean(base[channel].values.credential);
+    const remove = edits[channel] === null;
+    function change(value: string | null) {
+      setMessage("");
+      const next = { ...edits };
+      if (value === "") delete next[channel];
+      else next[channel] = value;
+      setEdits(next);
+    }
+    return (
+      <>
+        <SettingsInput
+          key={channel + attempt + String(remove)}
+          label={label}
+          hint={remove ? "Will be removed on save" : configured ? "Saved on host. Leave blank to keep." : "Encrypted on the host"}
+          placeholder={configured ? "Replace credential" : "Enter credential"}
+          secureTextEntry
+          disabled={saving || remove}
+          onChangeText={(text) => change(text.trim())}
+        />
+        {configured ? (
+          <SettingsAction
+            label="Saved credential"
+            actionLabel={remove ? "Undo removal" : "Remove"}
+            disabled={saving}
+            onPress={() => change(remove ? "" : null)}
+          />
+        ) : null}
+      </>
+    );
+  }
 
-  function linearField<K extends keyof LinearConfig>(key: K): {
-    initialValue: string;
-    onChangeText(text: string): void;
-  } {
-    return {
-      initialValue: linearCurrent ? String(linearCurrent[key]) : "",
-      onChangeText: (text: string) => {
-        setSaved(false);
-        setLinearDraft({ ...(linearCurrent ?? linearDefaults()), [key]: text } as LinearConfig);
-      },
-    };
+  async function credential(channel: keyof Sources) {
+    const secret = edits[channel];
+    if (secret === undefined) return base[channel].values.credential;
+    if (secret === null) return "";
+    const account = channel === "jira" ? { domain: jiraDraft.domain, email: jiraDraft.email } : {};
+    return (await seal({ channel, secret, ...account })).credential;
   }
 
   async function save() {
-    if (jira.status !== "ready" || github.status !== "ready" || linear.status !== "ready") return;
-    let ok = true;
-    if (jiraDraft) ok = (await jira.save(jiraDraft, jira.revision)) && ok;
-    if (githubDraft) ok = (await github.save(githubDraft, github.revision)) && ok;
-    if (linearDraft) ok = (await linear.save(linearDraft, linear.revision)) && ok;
-    setSaved(ok);
-    setFailed(!ok);
-    if (ok) {
-      setJiraDraft(null);
-      setGithubDraft(null);
-      setLinearDraft(null);
+    if (!dirty || saving || needsToken) return;
+    setSaving(true);
+    try {
+      for (const channel of ["jira", "github", "linear"] as const) {
+        const draft = { jira: jiraDraft, github: base.github.values, linear: linearDraft }[channel];
+        if (!changed[channel] && edits[channel] === undefined) continue;
+        const values = { ...draft, credential: await credential(channel) };
+        const result = await write[channel]({ values, revision: base[channel].revision });
+        if (result.status !== "saved") throw new Error();
+        const updated = { revision: result.revision, values };
+        setBase((previous) => ({ ...previous, [channel]: updated }));
+        if (channel === "jira") setJira(jiraConfigDoc.schema.parse(values));
+        if (channel === "linear") setLinear(linearConfigDoc.schema.parse(values));
+      }
+      setMessage("Saved");
+    } catch {
+      setMessage("Some changes could not be saved. Reopen settings to check before retrying.");
+    } finally {
+      setAttempt((n) => n + 1);
+      setEdits({});
+      setSaving(false);
     }
   }
 
@@ -89,96 +143,41 @@ export function ConfigScreen({ theme }: PluginSurfaceProps) {
     <View style={{ gap: 8 }}>
       <SettingsSection title="Jira">
         <SettingsCard>
-          <SettingsInput label="Site domain" hint="Site name, host, or URL, e.g. acme" placeholder="acme" {...jiraField("domain")} />
+          <SettingsInput label="Site domain" hint="Atlassian site name, HTTPS URL or trusted host" placeholder="acme" {...jiraField("domain")} />
           <SettingsInput label="Email" placeholder="you@example.com" {...jiraField("email")} />
-          <SettingsInput
-            label="API token"
-            hint="Atlassian API token, kept daemon-side"
-            secureTextEntry
-            {...jiraField("token")}
-          />
-          <SettingsInput
-            label="Assigned JQL"
-            hint="Overrides the default assigned-to-me list when non-empty"
-            placeholder="assignee = currentUser() AND ..."
-            {...jiraField("jql")}
-          />
+          {credentialField("jira", "API token")}
+          <SettingsInput label="Assigned JQL" hint="Overrides the default assigned-to-me list" {...jiraField("jql")} />
         </SettingsCard>
       </SettingsSection>
       <SettingsSection title="GitHub">
-        <SettingsCard>
-          <SettingsInput
-            label="Personal access token"
-            hint="Token with repo scope, kept daemon-side"
-            placeholder="ghp_..."
-            secureTextEntry
-            {...githubTokenField}
-          />
-        </SettingsCard>
+        <SettingsCard>{credentialField("github", "Personal access token")}</SettingsCard>
       </SettingsSection>
       <SettingsSection title="Linear">
-        <SettingsCard>
-          <SettingsInput
-            label="API key"
-            hint="Linear personal API key, kept daemon-side"
-            placeholder="lin_api_..."
-            secureTextEntry
-            {...linearField("apiKey")}
-          />
-        </SettingsCard>
+        <SettingsCard>{credentialField("linear", "API key")}</SettingsCard>
       </SettingsSection>
       <SettingsSection title="Board">
         <SettingsCard>
-          <SettingsInput
-            label="Jira spawn provider"
-            hint="Work lane for Jira cards, e.g. opencode/openrouter/moonshotai/kimi-k3"
-            placeholder="opencode/openrouter/moonshotai/kimi-k3"
-            {...jiraField("spawnProviderJira")}
-          />
+          <SettingsInput label="Jira spawn provider" hint="Work lane for Jira cards" {...jiraField("spawnProviderJira")} />
           <SettingsInput
             label="Linear spawn provider"
             hint="Personal lane for Linear cards"
-            placeholder="opencode/deepseek/deepseek-flash"
-            {...linearField("spawnProviderLinear")}
+            initialValue={linearDraft.spawnProviderLinear}
+            disabled={saving}
+            onChangeText={(text) => {
+              setMessage("");
+              setLinear({ ...linearDraft, spawnProviderLinear: text });
+            }}
           />
-          <SettingsInput
-            label="Fallback spawn provider"
-            hint="Prompt and GitHub cards spawn here"
-            placeholder="opencode/deepseek/deepseek-flash"
-            {...jiraField("spawnProvider")}
-          />
+          <SettingsInput label="Fallback spawn provider" hint="Prompt and GitHub cards" {...jiraField("spawnProvider")} />
         </SettingsCard>
       </SettingsSection>
       <SettingsAction
         label="Save"
-        hint={saved ? "Saved" : failed ? "Could not save, try again" : undefined}
-        actionLabel={dirty ? "Save" : "Saved"}
-        disabled={!dirty}
+        hint={needsToken ? "Replace or remove the token when changing the Jira account." : message || undefined}
+        actionLabel={saving ? "Saving…" : dirty || message !== "Saved" ? "Save" : "Saved"}
+        disabled={!dirty || saving || needsToken}
         onPress={() => void save()}
       />
-      {jira.status === "invalid" ? (
-        <Text style={{ color: theme.colors.statusDanger, fontSize: 12, paddingHorizontal: 16 }}>
-          Stored Jira settings are invalid: {jira.error}
-        </Text>
-      ) : null}
-      {github.status === "invalid" ? (
-        <Text style={{ color: theme.colors.statusDanger, fontSize: 12, paddingHorizontal: 16 }}>
-          Stored GitHub settings are invalid: {github.error}
-        </Text>
-      ) : null}
-      {linear.status === "invalid" ? (
-        <Text style={{ color: theme.colors.statusDanger, fontSize: 12, paddingHorizontal: 16 }}>
-          Stored Linear settings are invalid: {linear.error}
-        </Text>
-      ) : null}
     </View>
   );
-}
-
-function jiraDefaults(): JiraConfig {
-  return { domain: "", email: "", token: "", jql: "", spawnProvider: "opencode", spawnProviderJira: "opencode" };
-}
-
-function linearDefaults(): LinearConfig {
-  return { apiKey: "", spawnProviderLinear: "opencode" };
 }

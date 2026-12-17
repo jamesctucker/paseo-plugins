@@ -83,7 +83,7 @@ const isLive = (agent: LinkableAgent | undefined) => agent?.status === "running"
 
 /**
  * Card id → agents worth offering, most recently active first. Skips archived
- * cards, cards whose latest run is still live (a second agent there is noise),
+ * cards, cards with live runs (a second agent there is noise),
  * subagents (their parent is the thing to link), closed agents, agents any
  * card already holds, and pairs the user declined.
  */
@@ -101,8 +101,7 @@ export function linkSuggestions<A extends LinkableAgent>(
   if (candidates.length === 0) return suggestions;
   for (const card of cards) {
     if (card.archivedAt) continue;
-    const latest = card.runs[card.runs.length - 1];
-    if (latest && isLive(agents.get(latest.agentId))) continue;
+    if (card.runs.some((run) => isLive(agents.get(run.agentId)))) continue;
     const matches = candidates.filter(
       (agent) => !declined[declineKey(card.id, agent.id)] && agentMatchText(agent, card, workspaceTitles) !== null,
     );

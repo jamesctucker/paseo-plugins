@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isDismissed, laneCounts, laneOf, linkedAgentIds, type LaneAgent } from "../shared/lanes";
+import { focusRun, isDismissed, laneCounts, laneOf, linkedAgentIds, type LaneAgent } from "../shared/lanes";
 
 function agent(overrides: Partial<LaneAgent> & { id: string }): LaneAgent {
   return {
@@ -36,13 +36,29 @@ describe("laneOf", () => {
   });
 });
 
+describe("focusRun", () => {
+  it("opens a blocked run before a running one and keeps the running one ahead of a newer result", () => {
+    const runs = [{ agentId: "blocked" }, { agentId: "running" }, { agentId: "done" }];
+    const agents = new Map([
+      ["blocked", agent({ id: "blocked", attentionReason: "permission", requiresAttention: true })],
+      ["running", agent({ id: "running", status: "running" })],
+      ["done", agent({ id: "done", attentionReason: "finished", requiresAttention: true, updatedAt: "t" })],
+    ]);
+    expect(focusRun(runs, agents, {})?.run).toBe(runs[0]);
+    agents.delete("blocked");
+    expect(focusRun(runs, agents, {})?.run).toBe(runs[1]);
+    agents.delete("running");
+    expect(focusRun(runs, agents, { done: "t" })).toBeNull();
+  });
+});
+
 describe("linkedAgentIds", () => {
-  it("links only each card's latest run", () => {
+  it("links every run on live cards", () => {
     const cards = [
       { runs: [{ agentId: "old", workspaceId: "w", startedAt: "s" }, { agentId: "new", workspaceId: "w", startedAt: "s2" }] },
       { runs: [] },
     ];
-    expect([...linkedAgentIds(cards)]).toEqual(["new"]);
+    expect([...linkedAgentIds([...cards, { ...cardWithRun("gone"), archivedAt: "yesterday" }])]).toEqual(["old", "new"]);
   });
 });
 
@@ -56,6 +72,15 @@ describe("laneCounts", () => {
     ]);
     const cards = [cardWithRun("a"), cardWithRun("b"), cardWithRun("c")];
     expect(laneCounts(cards, agents)).toEqual({ needsYou: 1, running: 1, review: 1 });
+  });
+
+  it("keeps earlier blocked runs visible and counts duplicate links and dismissals once", () => {
+    const blocked = agent({ id: "a", attentionReason: "permission", requiresAttention: true });
+    const done = agent({ id: "b", attentionReason: "finished", requiresAttention: true });
+    const agents = new Map([["a", blocked], ["b", done]]);
+    const cards = [{ runs: [{ agentId: "a" }, { agentId: "b" }] }, cardWithRun("b")];
+    expect(laneCounts(cards, agents, { b: done.updatedAt })).toEqual({ needsYou: 1, running: 0, review: 0 });
+    expect(laneCounts(cards, agents)).toEqual({ needsYou: 1, running: 0, review: 1 });
   });
 
   it("returns zeros when nothing is linked or live", () => {

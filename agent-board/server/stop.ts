@@ -8,7 +8,7 @@ import { accessSync, constants } from "node:fs";
  * board hides its stop control when neither resolves.
  */
 
-const AGENT_ID = /^[\w-]+$/;
+const AGENT_ID = /^\w[\w-]*$/;
 const STOP_TIMEOUT_MS = 10_000;
 
 let resolvedCli: string | null | undefined;

@@ -1,3 +1,4 @@
+import { trackerRequest } from "./tracker-http";
 import type { IssueAdapter, IssueDetail, IssueSummary } from "../shared/tracker";
 import { parseRoute, type ChainInfo } from "../shared/gates";
 
@@ -32,7 +33,20 @@ interface GqlResponse {
   errors?: { message?: string }[];
 }
 
+interface ProjectIssuesData {
+  project: {
+    issues: {
+      nodes: (LinearIssueNode & { relations?: { nodes: LinearRelationNode[] } })[];
+    };
+  };
+}
+
 const API = "https://api.linear.app/graphql";
+
+// Handlers create adapters per call. Share only in-flight reads, keyed by both
+// credential and project, and remove each entry on settlement so secrets and
+// responses are never retained in this module-level map after the request.
+const projectIssueReads = new Map<string, Promise<ProjectIssuesData>>();
 
 /** Tracker key, e.g. ENG-123 — the same shape quick-add parses for Jira. */
 const LINEAR_KEY = /^[A-Z][A-Z0-9]+-\d+$/i;
@@ -48,7 +62,7 @@ function isDoneState(type: string | undefined): boolean {
 export interface LinearAdapter extends IssueAdapter {
   statuses(keys: string[]): Promise<Record<string, { status: string; done: boolean }>>;
   /** The chain an issue belongs to: its project, ordered by blocked-by. */
-  chain(issueKey: string): Promise<ChainInfo>;
+  chain(issueKey: string): Promise<ChainInfo | null>;
 }
 
 export class LinearApiError extends Error {
@@ -68,32 +82,27 @@ export function createLinearAdapter(
   const auth = config.apiKey.trim();
 
   async function gql<T>(query: string): Promise<T> {
-    let response: Response;
-    try {
-      response = await request(API, {
-        method: "POST",
-        headers: { Authorization: auth, "Content-Type": "application/json" },
-        body: JSON.stringify({ query }),
-      });
-    } catch (cause) {
-      const reason = cause instanceof Error ? cause.message : String(cause);
-      throw new LinearApiError(`Could not reach Linear: ${reason}`);
-    }
-    if (response.status === 401 || response.status === 403) {
-      throw new LinearApiError("Linear rejected the API key. Check the key in settings.");
-    }
-    if (!response.ok) {
-      throw new LinearApiError(`Linear request failed with HTTP ${response.status}`);
-    }
-    const payload = (await response.json()) as GqlResponse;
-    if (payload.errors?.length) {
-      const message = payload.errors[0]?.message ?? "unknown GraphQL error";
-      if (/auth/i.test(message)) {
+    return trackerRequest(request, API, {
+      method: "POST",
+      headers: { Authorization: auth, "Content-Type": "application/json" },
+      body: JSON.stringify({ query }),
+    }, (reason) => new LinearApiError(`Could not reach Linear: ${reason}`), async (response) => {
+      if (response.status === 401 || response.status === 403) {
         throw new LinearApiError("Linear rejected the API key. Check the key in settings.");
       }
-      throw new LinearApiError(`Linear error: ${message}`);
-    }
-    return (payload.data ?? {}) as T;
+      if (!response.ok) {
+        throw new LinearApiError(`Linear request failed with HTTP ${response.status}`);
+      }
+      const payload = (await response.json()) as GqlResponse;
+      if (payload.errors?.length) {
+        const message = payload.errors[0]?.message ?? "unknown GraphQL error";
+        if (/auth/i.test(message)) {
+          throw new LinearApiError("Linear rejected the API key. Check the key in settings.");
+        }
+        throw new LinearApiError(`Linear error: ${message}`);
+      }
+      return (payload.data ?? {}) as T;
+    });
   }
 
   function toSummary(node: LinearIssueNode): IssueSummary {
@@ -124,6 +133,21 @@ export function createLinearAdapter(
       `{ issue(id: ${JSON.stringify(key)}) { ${ISSUE_FIELDS} } }`,
     );
     return data.issue;
+  }
+
+  async function readProjectIssues(projectId: string): Promise<ProjectIssuesData> {
+    const key = JSON.stringify([auth, projectId]);
+    const existing = projectIssueReads.get(key);
+    if (existing) return existing;
+    const pending = gql<ProjectIssuesData>(
+      `{ project(id: ${JSON.stringify(projectId)}) { issues(first: 100) { nodes { ${ISSUE_FIELDS} relations(first: 25) { nodes { type relatedIssue { identifier } } } } } } }`,
+    );
+    projectIssueReads.set(key, pending);
+    try {
+      return await pending;
+    } finally {
+      if (projectIssueReads.get(key) === pending) projectIssueReads.delete(key);
+    }
   }
 
   return {
@@ -178,12 +202,8 @@ export function createLinearAdapter(
         `{ issue(id: ${JSON.stringify(issueKey.trim().toUpperCase())}) { project { id name } } }`,
       );
       const project = found.issue?.project;
-      if (!project) throw new LinearApiError(`${issueKey} is not in a Linear project — no chain to read.`);
-      const data = await gql<{
-        project: { issues: { nodes: (LinearIssueNode & { relations?: { nodes: LinearRelationNode[] } })[] } };
-      }>(
-        `{ project(id: ${JSON.stringify(project.id)}) { issues(first: 100) { nodes { ${ISSUE_FIELDS} relations(first: 25) { nodes { type relatedIssue { identifier } } } } } } }`,
-      );
+      if (!project) return null;
+      const data = await readProjectIssues(project.id);
       const nodes = data.project?.issues?.nodes ?? [];
       // Relations arrive outgoing: "blocks" points at the blocked issue, so
       // blocked-by is computed backwards over every issue's relations. The

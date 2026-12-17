@@ -11,10 +11,10 @@ import {
   type TextInputKeyPressEventData,
 } from "react-native";
 import type { PluginTheme } from "@getpaseo/plugin";
-import { usePaseo, useRpc, useSettings } from "@getpaseo/plugin/client";
+import { usePaseo, useRpc } from "@getpaseo/plugin/client";
 import { Icon, Modal, useToast } from "@getpaseo/plugin/client/ui";
-import { githubGetRpc, issueGetRpc, linearGetRpc, prCheckoutRpc, spawnPathCheckRpc } from "../shared/contracts";
-import { jiraConfigDoc, linearConfigDoc, type BoardCard, type CardRun } from "../shared/settings";
+import { githubGetRpc, issueGetRpc, linearGetRpc, prCheckoutRpc, spawnPathCheckRpc, spawnProviderRpc } from "../shared/contracts";
+import type { BoardCard, CardRun } from "../shared/settings";
 import { resolveSpawnSpec, spawnOptions, type ProviderCatalogEntry } from "../shared/provider";
 import { fullSeed, titleSeed } from "../shared/prompt";
 import { GroupLabel, monoFont, sourceGlyph } from "./ui";
@@ -251,8 +251,8 @@ export function SpawnSheet({ theme, card, open, onOpenChange, onSpawned, onOpenA
   const getGithubIssue = useRpc(githubGetRpc);
   const prCheckout = useRpc(prCheckoutRpc);
   const checkPath = useRpc(spawnPathCheckRpc);
-  const config = useSettings(jiraConfigDoc);
-  const linearConfig = useSettings(linearConfigDoc);
+  const getProvider = useRpc(spawnProviderRpc);
+  const [provider, setProvider] = useState<string | null>(null);
   const [view, setView] = useState<SheetView>("form");
   const [workspaces, setWorkspaces] = useState<WorkspaceLite[]>([]);
   const [workspacesLoaded, setWorkspacesLoaded] = useState(false);
@@ -365,11 +365,20 @@ export function SpawnSheet({ theme, card, open, onOpenChange, onSpawned, onOpenA
   // The catalog loads with the sheet (not at spawn) so the model field can
   // list it; the same snapshot answers resolveSpawnSpec's error-message lookup.
   useEffect(() => {
-    if (!open) return;
+    setProvider(null);
+    if (!open || !card) return;
     setSelectedSpec(null);
     setThinkingOverride(null);
     setModelQuery("");
     let cancelled = false;
+    // Only the chosen model crosses the RPC boundary. Never read credential documents here.
+    getProvider({ source: card.source })
+      .then(({ provider }) => {
+        if (!cancelled) setProvider(provider);
+      })
+      .catch(() => {
+        if (!cancelled) setProvider("");
+      });
     paseo.providers
       .snapshot()
       .then((snapshot) => {
@@ -381,7 +390,7 @@ export function SpawnSheet({ theme, card, open, onOpenChange, onSpawned, onOpenA
     return () => {
       cancelled = true;
     };
-  }, [paseo, open, card?.id]);
+  }, [paseo, open, card?.id, card?.source, getProvider]);
 
   if (!card) return null;
 
@@ -391,24 +400,11 @@ export function SpawnSheet({ theme, card, open, onOpenChange, onSpawned, onOpenA
   // The branch base a fresh run workspace would use (most recently active).
   const runBase = workspaces[0]?.directory ?? null;
 
-  // Spawn lanes (amendment decision 8): the card's tracker picks the lane,
-  // silently — work stays on the work model, personal stays off it. Read per
-  // render so a settings edit mid-sheet never serves a stale lane.
-  const jiraValues = config.status === "ready" ? config.values : null;
-  const linearValues = linearConfig.status === "ready" ? linearConfig.values : null;
-  const fallback = jiraValues?.spawnProvider ?? "opencode";
-  const provider =
-    card.source === "jira"
-      ? (jiraValues?.spawnProviderJira ?? "") || fallback
-      : card.source === "linear"
-        ? (linearValues?.spawnProviderLinear ?? "") || fallback
-        : fallback;
-
   // Creative work is the user's (ties-go-creative doctrine): unrouted counts as
   // creative. The board warns; the judgment stays the user's — no hard block.
   const needsCreativeConfirm = card.source === "linear" && card.route !== "rote";
 
-  const spec = selectedSpec ?? provider;
+  const spec = selectedSpec ?? provider ?? "";
   const options = catalog === null ? [] : spawnOptions(catalog);
   const activeOption = options.find((option) => option.spec === spec) ?? null;
   const thinkingChoices = activeOption?.thinking ?? [];
@@ -458,6 +454,15 @@ export function SpawnSheet({ theme, card, open, onOpenChange, onSpawned, onOpenA
       const firstMessage = prompt.trim() || titleSeed(card);
       // agent.create requires provider/model; resolve the effective spec
       // against the live catalog so a bare provider errors with the fix.
+      if (!selectedSpec) {
+        const current = await getProvider({ source: card.source });
+        if (current.provider !== spec) {
+          setProvider(current.provider);
+          setThinkingOverride(null);
+          toast.show("Default model changed. Check the model and run again.", { variant: "error" });
+          return;
+        }
+      }
       const providerSpec = resolveSpawnSpec(spec, catalog ?? []);
       const workspace =
         source.kind === "workspace"
@@ -526,7 +531,7 @@ export function SpawnSheet({ theme, card, open, onOpenChange, onSpawned, onOpenA
   }
 
   function submit() {
-    if (!target || spawning) return;
+    if (!target || spawning || !spec) return;
     if (needsCreativeConfirm && !confirming) {
       setConfirming(true);
       return;
@@ -568,7 +573,7 @@ export function SpawnSheet({ theme, card, open, onOpenChange, onSpawned, onOpenA
   }
 
   const isWeb = Platform.OS === "web";
-  const runDisabled = !target || spawning;
+  const runDisabled = !target || spawning || !spec;
   const routeText = card.route === "creative" ? "Marked creative" : "Unrouted, so treated as creative";
 
   const workspacePicker = (
@@ -816,8 +821,8 @@ export function SpawnSheet({ theme, card, open, onOpenChange, onSpawned, onOpenA
             <SelectField
               theme={theme}
               label="Model"
-              value={activeOption?.label ?? spec}
-              detail={selectedSpec !== null ? "Override for this run" : "Lane default"}
+              value={activeOption?.label ?? (spec || (provider === null ? "Loading…" : "Choose a model"))}
+              detail={selectedSpec !== null ? "Override for this run" : provider === "" ? "Could not load lane default" : "Lane default"}
               disabled={options.length === 0}
               action={
                 selectedSpec !== null

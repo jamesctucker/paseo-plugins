@@ -1,5 +1,6 @@
 import { defineAttachmentSource, defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
+import { credentialSchema } from "./settings";
 import type { IssueDetail, IssueSummary } from "./tracker";
 
 /**
@@ -155,7 +156,7 @@ export const linearChainRpc = defineRpc({
     projectId: z.string(),
     projectName: z.string(),
     issues: z.array(ChainIssueSchema),
-  }),
+  }).nullable(),
 });
 
 const PrGateRefSchema = z.object({
@@ -207,6 +208,12 @@ export const boardCapabilitiesRpc = defineRpc({
   output: z.object({ canStop: z.boolean() }),
 });
 
+export const spawnProviderRpc = defineRpc({
+  name: "spawn.provider",
+  input: z.object({ source: z.enum(["jira", "linear", "github", "prompt"]) }),
+  output: z.object({ provider: z.string() }),
+});
+
 /**
  * The spawn sheet's free-text commit can't touch the filesystem from the
  * client, so a typo must fail here — not after a workspace exists at a wrong
@@ -220,3 +227,14 @@ export const spawnPathCheckRpc = defineRpc({
 
 export type IssueSearchItem = IssueSummary;
 export type { IssueDetail, IssueSummary };
+
+export const sealCredentialRpc = defineRpc({
+  name: "credentials.seal",
+  input: z.object({
+    channel: z.enum(["jira", "github", "linear"]),
+    secret: z.string().trim().min(1),
+    domain: z.string().optional(),
+    email: z.string().optional(),
+  }),
+  output: z.object({ credential: credentialSchema }),
+});

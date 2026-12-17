@@ -17,6 +17,7 @@ import { githubGetRpc } from "../shared/contracts";
 import { useRpc } from "@getpaseo/plugin/client";
 import { useAgentDirectory, useTicker, useWorkspaceTitles, type AgentEntry } from "./agent-directory";
 import { useBoardDoc } from "./board-doc";
+import { focusRun } from "../shared/lanes";
 import { useGates } from "./gates";
 import { SpawnSheet } from "./spawn-sheet";
 import { LinkSheet } from "./link-sheet";
@@ -39,9 +40,9 @@ export interface CardDetailScreenProps extends PluginScreenProps {
   onOpenBoard?(): void;
 }
 
-export function CardDetailScreen({ theme, params, navigation, onOpenCard, onOpenBoard }: CardDetailScreenProps) {
+export function CardDetailScreen({ theme, host, params, navigation, onOpenCard, onOpenBoard }: CardDetailScreenProps) {
   const board = useBoardDoc();
-  const gatesApi = useGates(board);
+  const gatesApi = useGates(board, host.id);
   const { undo: archiveUndo, runUndo } = useArchiveUndo(board);
   const workspaceRuntimes = useWorkspaceRuntimes();
   const getPr = useRpc(githubGetRpc);
@@ -158,11 +159,6 @@ export function CardDetailScreen({ theme, params, navigation, onOpenCard, onOpen
     const timer = setTimeout(() => setNoteDeleteUndo((undo) => (undo && undo.expiresAt <= Date.now() ? null : undo)), remaining + 50);
     return () => clearTimeout(timer);
   }, [noteDeleteUndo]);
-  const agent = useMemo(() => {
-    if (!card) return null;
-    const run = card.runs[card.runs.length - 1];
-    return run ? (agents.get(run.agentId) ?? null) : null;
-  }, [card, agents]);
   const workspaceTitles = useWorkspaceTitles(agents, card?.runs.map((run) => run.workspaceId));
 
   // The chain this Linear card's project forms (amendment decision 1:
@@ -289,12 +285,10 @@ export function CardDetailScreen({ theme, params, navigation, onOpenCard, onOpen
     saveArchive(ids);
   }
 
-  const runStartedAt = card.runs.length > 0 ? Date.parse(card.runs[card.runs.length - 1].startedAt) : null;
-  // When the latest run is live the footer's primary becomes "Open agent".
-  const liveAgentId =
-    agent && (agent.status === "running" || agent.status === "initializing") && card.runs.length > 0
-      ? card.runs[card.runs.length - 1].agentId
-      : null;
+  const focus = focusRun(card.runs, agents, board.values.dismissedAttention);
+  const live = focus && focus.lane !== "review" ? focus : null;
+  const liveAgentId = live?.agent.id;
+  const runStartedAt = live ? Date.parse(live.run.startedAt) : null;
   // The archive-all count must name what archiveAll actually shelves: live
   // cards only — the current card counts only when it isn't archived itself.
   const groupLiveCount = siblings.length + (card.archivedAt ? 0 : 1);
@@ -331,7 +325,7 @@ export function CardDetailScreen({ theme, params, navigation, onOpenCard, onOpen
             >
               <Chip
                 theme={theme}
-                text={runStartedAt ? formatElapsed(runStartedAt, now) : "running"}
+                text={live?.lane === "needsYou" ? "Needs you" : runStartedAt ? formatElapsed(runStartedAt, now) : "running"}
                 color={theme.colors.accent}
               />
             </Pressable>
@@ -664,7 +658,7 @@ export function CardDetailScreen({ theme, params, navigation, onOpenCard, onOpen
 
       {/* The border spans the window; the actions align with the 600pt
           content column. Run is the one filled accent — and when the card's
-          latest run is live, the footer admits it: Open agent takes the
+          card has live work, the footer admits it: Open agent takes the
           accent, Run demotes to a ghost "Run again". Reorder lives on the
           board, not here. */}
       <View style={{ borderTopWidth: 1, borderTopColor: theme.colors.border, padding: 12 }}>

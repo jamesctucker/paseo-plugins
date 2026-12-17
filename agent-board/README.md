@@ -30,11 +30,14 @@ bullet journal; it never replaces the tracker or the plan.
   tracker issue still isn't Done, PRs awaiting your review or carrying change requests, and
   manual reminders from quick-add `! text`. Automatic gates self-clear when tracker state
   moves; the sidebar count folds them in.
-- **Agents panel**: board-spawned agents only, Running above Review, with a pulse + elapsed chip.
+- **Agents panel**: all runs linked to active cards, including earlier runs. When multiple runs
+  share a card, their run numbers distinguish them. The card shortcut prioritizes permission
+  requests, then running agents, then undismissed results. Review permissions in the agent
+  to see the complete operation before deciding.
   The rail button stays labeled and carries the combined count when the panel is closed.
 - **Run loop**: card → a short form (workspace, **pre-seeded editable prompt**, model,
   thinking level) with one Run button (Cmd+Enter on desktop). The workspace defaults to the
-  most recent one; its picker also takes a repo path (checked before anything is created) or a
+  card’s last active workspace or a new one for a fresh card. The picker also takes a repo path (checked before anything is created) or a
   PR worktree via SDK-native `checkoutSource`. The agent's first message is the prompt text,
   and the card mirrors the agent's state. Each tracker spawns on its own model lane (work for
   Jira, personal for Linear), overridable per run, and creative or unrouted Linear cards ask
@@ -55,7 +58,9 @@ bullet journal; it never replaces the tracker or the plan.
 - **Host CI and review posture**: a GitHub PR card whose latest run's workspace has the open
   PR shows the host-polled CI state (✓ / ✗ / …) and a Changes chip on the row, plus CI and
   review badges in detail — no token spend. Cards without a linked workspace keep the
-  token-based fetch. Gates revalidate when the app foregrounds or the host reconnects.
+  token-based fetch. Review data refreshes per tracker when the app
+  returns to the foreground or its host reconnects. If a tracker fails, the panel labels
+  its last available results as potentially stale. Each HTTP request times out after 10 seconds.
 - **Zero write-back**: tracker status is a read-only badge. The board never mutates a tracker.
 - **Attachment sources**: `Attach a Jira issue`, `Attach a GitHub PR`, and `Attach a Linear issue`
   in the composer resolve through the same search adapters the board uses.
@@ -80,14 +85,33 @@ paseo plugin install /absolute/path/to/paseo-plugins/agent-board
 
 Settings → Plugins → Agent Board:
 
-- **Site domain**: your site name (`acme` for `acme.atlassian.net`), a host, or a pasted URL
-- **Email + API token**: Atlassian API token (Basic auth); stays daemon-side
+- **Site domain**: use `acme`, `acme.atlassian.net` or a pasted HTTPS URL. For a custom
+  Jira host, set `AGENT_BOARD_JIRA_HOST` in the daemon environment to the exact hostname
+  (for example `jira.company.test`) and restart the daemon. Redirects and ports are rejected.
+- **Email + API token**: Atlassian API token (Basic auth)
 - **Assigned JQL**: optional override of `assignee = currentUser() AND statusCategory != Done`
-- **GitHub personal access token**: token with `repo` scope; stays daemon-side
-- **Linear API key**: Linear personal API key; stays daemon-side
+- **GitHub personal access token**: token with `repo` scope
+- **Linear API key**: Linear personal API key
 - **Spawn providers**: `provider/model` per lane — Jira cards (work lane, default
   `opencode/openrouter/moonshotai/kimi-k3`), Linear cards (personal lane), and a fallback for
   prompt and GitHub cards (default `opencode/deepseek/deepseek-flash`)
+
+## Credential storage
+
+The first settings read on the host migrates older tracker tokens to AES-256-GCM
+ciphertext. The daemon keeps the key in `$PASEO_HOME/agent-board-private/key`
+(default `~/.paseo/agent-board-private/key`). On macOS and Linux the directory and file
+must be private to the daemon user. Protect this key separately when backing up the
+host. A process running as the same user can access the key.
+
+Credential fields open blank. Leave them blank to keep the current value, enter a
+replacement, or select **Remove** and save. Changing the Jira site or email requires
+a replacement or removal. If the key is lost, enter new credentials. Restoring a
+backup of the previous plugin also requires its matching settings. Older backups
+can contain plaintext tokens.
+
+The Run form requests only the model for the selected card. It labels external issue text
+as untrusted context. Review the editable prompt and any permission requests before proceeding.
 
 ## Develop
 
@@ -95,7 +119,8 @@ Settings → Plugins → Agent Board:
 cd agent-board
 npm install
 npm run typecheck   # before every reload
-npm test           # vitest, pure modules only
+npm test
+./node_modules/.bin/vitest bench --run tests/board.bench.ts  # synthetic selector timings
 paseo plugin reload agent-board
 ```
 

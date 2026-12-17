@@ -21,25 +21,61 @@ export function laneOf(agent: LaneAgent): Lane | null {
   return null;
 }
 
-/** The board links an agent through a card's latest run. */
-export function linkedAgentIds(cards: readonly { runs: readonly { agentId: string }[] }[]): Set<string> {
-  const ids = new Set<string>();
+interface LinkedCard {
+  archivedAt?: string | null;
+  runs: readonly { agentId: string }[];
+}
+
+export function* linkedRuns<C extends LinkedCard>(cards: readonly C[]) {
+  const seen = new Set<string>();
   for (const card of cards) {
-    const run = card.runs[card.runs.length - 1];
-    if (run) ids.add(run.agentId);
+    if (card.archivedAt) continue;
+    for (const [index, { agentId }] of card.runs.entries()) {
+      if (seen.has(agentId)) continue;
+      seen.add(agentId);
+      yield { card, index, agentId };
+    }
   }
-  return ids;
+}
+
+export function linkedAgentIds(cards: readonly LinkedCard[]): Set<string> {
+  return new Set(Array.from(linkedRuns(cards), ({ agentId }) => agentId));
+}
+
+export function visibleLane(agent: LaneAgent, dismissed: Record<string, string>): Lane | null {
+  const lane = laneOf(agent);
+  return lane === "review" && isDismissed(agent, dismissed) ? null : lane;
+}
+
+/** One chip per card. Prefer a blocked run, then live work, then the newest review. */
+export function focusRun<R extends { agentId: string }, A extends LaneAgent>(
+  runs: readonly R[],
+  agents: ReadonlyMap<string, A>,
+  dismissed: Record<string, string>,
+) {
+  let best: { run: R; agent: A; lane: Lane } | null = null;
+  for (let index = runs.length - 1; index >= 0; index--) {
+    const run = runs[index];
+    const agent = agents.get(run.agentId);
+    if (!agent) continue;
+    const lane = visibleLane(agent, dismissed);
+    if (!lane) continue;
+    if (lane === "needsYou") return { run, agent, lane };
+    if (!best || (lane === "running" && best.lane === "review")) best = { run, agent, lane };
+  }
+  return best;
 }
 
 export function laneCounts(
-  cards: readonly { runs: readonly { agentId: string }[] }[],
+  cards: readonly LinkedCard[],
   agents: ReadonlyMap<string, LaneAgent>,
+  dismissed: Record<string, string> = {},
 ): Record<Lane, number> {
   const counts: Record<Lane, number> = { needsYou: 0, running: 0, review: 0 };
-  for (const id of linkedAgentIds(cards)) {
-    const agent = agents.get(id);
+  for (const { agentId } of linkedRuns(cards)) {
+    const agent = agents.get(agentId);
     if (!agent) continue;
-    const lane = laneOf(agent);
+    const lane = visibleLane(agent, dismissed);
     if (lane) counts[lane] += 1;
   }
   return counts;

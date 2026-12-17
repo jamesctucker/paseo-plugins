@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import type { RpcInput } from "@getpaseo/plugin";
-import { DEFAULT_ASSIGNED_JQL, type GitHubConfig, type JiraConfig, type LinearConfig } from "../shared/settings";
+import { DEFAULT_ASSIGNED_JQL, type BoardValues, type GitHubConfig, type JiraConfig, type LinearConfig } from "../shared/settings";
 import {
   boardCapabilitiesRpc,
   boardStopRpc,
@@ -22,10 +22,13 @@ import {
   linearStatusesRpc,
   prCheckoutRpc,
   spawnPathCheckRpc,
+  spawnProviderRpc,
 } from "../shared/contracts";
 import { createJiraAdapter, type JiraAdapter } from "./jira";
 import { createGitHubAdapter, type GitHubAdapter, resolvePrCheckout } from "./github";
 import { createLinearAdapter, type LinearAdapter } from "./linear";
+import { linkedAgentIds } from "../shared/lanes";
+import { createVault } from "./credentials";
 import { resolveCli, stopAgent } from "./stop";
 
 /**
@@ -41,28 +44,20 @@ export function createHandlers(
   jiraStore: AdapterStore<JiraConfig>,
   githubStore: AdapterStore<GitHubConfig>,
   linearStore: AdapterStore<LinearConfig>,
+  boardStore: AdapterStore<BoardValues>,
+  vault = createVault(),
 ) {
-  // The adapter is rebuilt per call when config changes; this cache only avoids
-  // rebuilding within a single unchanged-config stretch.
-  let cached: { config: JiraConfig; adapter: JiraAdapter } | null = null;
-
-  function adapter(config: JiraConfig): JiraAdapter {
-    if (cached && cached.config === config) return cached.adapter;
-    const built = createJiraAdapter({ ...config, defaultJql: DEFAULT_ASSIGNED_JQL });
-    cached = { config, adapter: built };
-    return built;
-  }
-
   async function jira(): Promise<JiraAdapter> {
-    return adapter(await jiraStore.readConfig());
+    const config = await jiraStore.readConfig();
+    return createJiraAdapter({ ...config, token: vault.open("jira", config), defaultJql: DEFAULT_ASSIGNED_JQL });
   }
 
   async function github(): Promise<GitHubAdapter> {
-    return createGitHubAdapter(await githubStore.readConfig());
+    return createGitHubAdapter({ token: vault.open("github", await githubStore.readConfig()) });
   }
 
   async function linear(): Promise<LinearAdapter> {
-    return createLinearAdapter(await linearStore.readConfig());
+    return createLinearAdapter({ apiKey: vault.open("linear", await linearStore.readConfig()) });
   }
 
   return {
@@ -80,7 +75,9 @@ export function createHandlers(
       },
 
       async statuses({ keys }: RpcInput<typeof jiraStatusesRpc>) {
-        return { statuses: await (await jira()).statuses(keys) };
+        const config = await jiraStore.readConfig();
+        if (!config.credential) return { statuses: {} };
+        return { statuses: await createJiraAdapter({ ...config, token: vault.open("jira", config) }).statuses(keys) };
       },
     },
 
@@ -98,7 +95,9 @@ export function createHandlers(
       },
 
       async reviewGates(_input: RpcInput<typeof githubReviewGatesRpc>) {
-        return (await github()).reviewGates();
+        const config = await githubStore.readConfig();
+        if (!config.credential) return { reviewRequested: [], changesRequested: [] };
+        return createGitHubAdapter({ token: vault.open("github", config) }).reviewGates();
       },
 
       async prCheckout(
@@ -132,16 +131,22 @@ export function createHandlers(
       },
 
       async statuses({ keys }: RpcInput<typeof linearStatusesRpc>) {
-        return { statuses: await (await linear()).statuses(keys) };
+        const config = await linearStore.readConfig();
+        if (!config.credential) return { statuses: {} };
+        return { statuses: await createLinearAdapter({ apiKey: vault.open("linear", config) }).statuses(keys) };
       },
 
       async chain({ key }: RpcInput<typeof linearChainRpc>) {
-        return (await linear()).chain(key);
+        const config = await linearStore.readConfig();
+        if (!config.credential) return null;
+        return createLinearAdapter({ apiKey: vault.open("linear", config) }).chain(key);
       },
     },
 
     board: {
       async stop({ agentId }: RpcInput<typeof boardStopRpc>) {
+        const { cards } = await boardStore.readConfig();
+        if (!linkedAgentIds(cards).has(agentId)) throw new Error("Agent is no longer linked to an active card.");
         await stopAgent(agentId);
         return { ok: true as const };
       },
@@ -152,6 +157,15 @@ export function createHandlers(
     },
 
     spawn: {
+      async provider({ source }: RpcInput<typeof spawnProviderRpc>) {
+        if (source === "linear") {
+          const { spawnProviderLinear } = await linearStore.readConfig();
+          if (spawnProviderLinear) return { provider: spawnProviderLinear };
+        }
+        const { spawnProvider, spawnProviderJira } = await jiraStore.readConfig();
+        return { provider: source === "jira" && spawnProviderJira ? spawnProviderJira : spawnProvider };
+      },
+
       async pathCheck({ path }: RpcInput<typeof spawnPathCheckRpc>) {
         // The sheet accepts "~/" because humans type it; Node doesn't.
         const expanded = path.startsWith("~/") ? join(homedir(), path.slice(2)) : path;

@@ -2,11 +2,11 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, ScrollView, Text, TextInput, View, useWindowDimensions, type NativeSyntheticEvent, type TextInputKeyPressEventData } from "react-native";
 import type { PluginScreenProps } from "@getpaseo/plugin/client";
 import type { PluginTheme } from "@getpaseo/plugin";
-import { usePaseo, useRpc } from "@getpaseo/plugin/client";
+import { useRpc } from "@getpaseo/plugin/client";
 import { Icon, useToast } from "@getpaseo/plugin/client/ui";
 import { boardCapabilitiesRpc, boardStopRpc, githubGetRpc, issueSearchRpc, linearSearchRpc } from "../shared/contracts";
 import { newCardId, type BoardCard } from "../shared/settings";
-import { localDay } from "../shared/day";
+import { useToday } from "./clock";
 import { addDays, beforeThisWeek, columnCards, dayLabel, doneOn, earlierThisWeek, liveInWeek, moveCardsToDay, nudgeCards, nudgedDay, weekDays, weekStart } from "../shared/week";
 import { parseQuickAdd } from "../shared/tracker";
 import { buildGroups, insertAtGroupEnd, isDuplicate, neighborIndex, placeCard, type CardGroup } from "../shared/groups";
@@ -15,13 +15,14 @@ import { ArchiveUndoBar, pushArchiveUndo, useArchiveUndo } from "./undo";
 import { prSignalForCard } from "../shared/pr-signal";
 import { useWorkspaceRuntimes } from "./workspace-runtime";
 import { noteKey } from "../shared/notes";
-import { useAgentDirectory, useTicker, useWorkspaceTitles, type AgentEntry } from "./agent-directory";
+import { useAgentDirectory, useWorkspaceTitles, type AgentEntry } from "./agent-directory";
 import { useBoardDoc } from "./board-doc";
 import { agentMatchText, linkSuggestions } from "../shared/links";
+import { focusRun } from "../shared/lanes";
 import { useGates } from "./gates";
 import { CardRow } from "./card-row";
 import { UtilityRail, type Channel, type UtilityPanel } from "./dock";
-import { partitionRailRows, Rail, type PermissionResponse } from "./rail";
+import { partitionRailRows, Rail } from "./rail";
 import { BacklogPanel, SidePanel } from "./side-panel";
 import { QuickAdd } from "./quick-add";
 import { JiraSheet } from "./jira-sheet";
@@ -62,20 +63,19 @@ export interface BoardScreenProps extends PluginScreenProps {
 /** Past which a slide reads as "a week", in days. */
 const WEEK_SLIDE = 7;
 
-export function BoardScreen({ theme, layout, navigation, onOpenSettings, onOpenCard }: BoardScreenProps) {
+export function BoardScreen({ theme, host, layout, navigation, onOpenSettings, onOpenCard }: BoardScreenProps) {
   const board = useBoardDoc();
   const searchIssues = useRpc(issueSearchRpc);
   const searchLinear = useRpc(linearSearchRpc);
   const getPr = useRpc(githubGetRpc);
   const stopAgent = useRpc(boardStopRpc);
   const getCapabilities = useRpc(boardCapabilitiesRpc);
-  const paseo = usePaseo();
   const toast = useToast();
   const { agents, offline } = useAgentDirectory();
   const workspaceRuntimes = useWorkspaceRuntimes();
-  const gatesApi = useGates(board);
+  const gatesApi = useGates(board, host.id);
   const { undo: archiveUndo, runUndo } = useArchiveUndo(board);
-  const now = useTicker();
+  const today = useToday();
   const { width } = useWindowDimensions();
   // The host's compact flag only covers phones; a narrow desktop window hits
   // the same wall, so the board keeps its own breakpoint. Below it the rail
@@ -149,15 +149,6 @@ export function BoardScreen({ theme, layout, navigation, onOpenSettings, onOpenC
     }
   }
 
-  async function handleRespondPermission(agentId: string, requestId: string, response: PermissionResponse) {
-    try {
-      await paseo.agents.ref(agentId).respondToPermission({ requestId, response });
-    } catch (cause) {
-      toast.show(cause instanceof Error ? cause.message : String(cause), { variant: "error" });
-    }
-  }
-
-  const today = localDay(new Date());
   const cards = board.values.cards;
   /** Issue keys carrying a note, for the row marker. */
   const noteKeys = useMemo(() => new Set(Object.keys(board.values.cardNotes)), [board.values.cardNotes]);
@@ -612,16 +603,16 @@ export function BoardScreen({ theme, layout, navigation, onOpenSettings, onOpenC
 
   /** One card, wherever it renders. What a tap does depends on what is in hand. */
   function renderCard(card: BoardCard, { dense, grouped }: RenderCardOptions) {
+    const focus = focusRun(card.runs, agents, board.values.dismissedAttention);
     return (
       <CardRow
         key={card.id}
         theme={theme}
         card={card}
-        agent={latestAgent(card, agents)}
-        runStartedAt={latestStart(card)}
+        agent={focus?.agent ?? null}
+        runStartedAt={focus ? Date.parse(focus.run.startedAt) : null}
         prSignal={hostPrSignal(card)}
         hasNote={noteKeys.has(noteKey(card))}
-        now={now}
         active={reorderId === card.id}
         selected={selected.has(card.id)}
         // The backlog keeps its circles up with no session; elsewhere they come with one.
@@ -636,7 +627,7 @@ export function BoardScreen({ theme, layout, navigation, onOpenSettings, onOpenC
           else onOpenCard(card.id);
         }}
         onLongPress={() => arm(card.id)}
-        onOpenAgent={card.runs.length > 0 ? () => openAgent(card.runs[card.runs.length - 1].agentId) : undefined}
+        onOpenAgent={focus ? () => openAgent(focus.agent.id) : undefined}
         suggestion={(() => {
           const agent = suggestions.get(card.id)?.[0];
           return agent ? (agentMatchText(agent, card, workspaceTitles) ?? agent.title ?? "Untitled agent") : null;
@@ -733,11 +724,9 @@ export function BoardScreen({ theme, layout, navigation, onOpenSettings, onOpenC
   const rail = (
     <Rail
       theme={theme}
-      cards={live}
-      agents={agents}
-      now={now}
+      rows={railRows}
       offline={offline}
-      dismissed={board.values.dismissedAttention}
+      staleSources={gatesApi.staleSources}
       canStop={canStop}
       stoppingIds={stoppingIds}
       gates={gatesApi.gates}
@@ -745,7 +734,6 @@ export function BoardScreen({ theme, layout, navigation, onOpenSettings, onOpenC
       onOpenCard={onOpenCard}
       onStop={(agentId) => void handleStop(agentId)}
       onDismiss={(agentId, stamp) => void board.dismissAttention(agentId, stamp)}
-      onRespondPermission={(agentId, requestId, response) => void handleRespondPermission(agentId, requestId, response)}
       onCompleteManualGate={(id) =>
         board.removeManualGate(id).then((reason) => {
           if (reason) setError(`Couldn't save — ${reason}`);
@@ -935,14 +923,4 @@ export function BoardScreen({ theme, layout, navigation, onOpenSettings, onOpenC
       {sheets}
     </View>
   );
-}
-
-function latestAgent(card: BoardCard, agents: Map<string, AgentEntry>): AgentEntry | null {
-  const run = card.runs[card.runs.length - 1];
-  return run ? (agents.get(run.agentId) ?? null) : null;
-}
-
-function latestStart(card: BoardCard): number | null {
-  const run = card.runs[card.runs.length - 1];
-  return run ? Date.parse(run.startedAt) : null;
 }
