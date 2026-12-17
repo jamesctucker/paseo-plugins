@@ -17,6 +17,7 @@ import {
   linearSearchRpc,
   linearStatusesRpc,
   prCheckoutRpc,
+  reviewOutcomeRpc,
   spawnPathCheckRpc,
   spawnProviderRpc,
   sealCredentialRpc,
@@ -53,6 +54,7 @@ export default function contribute(server: PluginServerContext) {
   server.handle(linearChainRpc, handlers.linear.chain);
   server.handle(boardStopRpc, handlers.board.stop);
   server.handle(boardCapabilitiesRpc, handlers.board.capabilities);
+  server.handle(reviewOutcomeRpc, handlers.review.outcome);
   server.handle(spawnProviderRpc, handlers.spawn.provider);
   server.handle(spawnPathCheckRpc, handlers.spawn.pathCheck);
   return () => {};

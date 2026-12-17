@@ -58,12 +58,13 @@ import {
 export interface BoardScreenProps extends PluginScreenProps {
   onOpenSettings(): void;
   onOpenCard(cardId: string): void;
+  onOpenReview(): void;
 }
 
 /** Past which a slide reads as "a week", in days. */
 const WEEK_SLIDE = 7;
 
-export function BoardScreen({ theme, host, layout, navigation, onOpenSettings, onOpenCard }: BoardScreenProps) {
+export function BoardScreen({ theme, host, layout, navigation, onOpenSettings, onOpenCard, onOpenReview }: BoardScreenProps) {
   const board = useBoardDoc();
   const searchIssues = useRpc(issueSearchRpc);
   const searchLinear = useRpc(linearSearchRpc);
@@ -732,6 +733,7 @@ export function BoardScreen({ theme, host, layout, navigation, onOpenSettings, o
       gates={gatesApi.gates}
       onOpenAgent={openAgent}
       onOpenCard={onOpenCard}
+      onOpenReview={onOpenReview}
       onStop={(agentId) => void handleStop(agentId)}
       onDismiss={(agentId, stamp) => void board.dismissAttention(agentId, stamp)}
       onCompleteManualGate={(id) =>

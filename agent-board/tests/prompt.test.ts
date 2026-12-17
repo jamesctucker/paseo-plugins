@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fullSeed, titleSeed } from "../shared/prompt";
+import { CLOSING_REPORT_INSTRUCTION, fullSeed, titleSeed } from "../shared/prompt";
 import type { BoardCard } from "../shared/settings";
 
 const WARNING =
@@ -52,6 +52,8 @@ describe("titleSeed", () => {
       [
         "Work on the referenced item using the context below.",
         "",
+        CLOSING_REPORT_INSTRUCTION,
+        "",
         WARNING,
         CONTEXT_LABEL,
         '{"identifier":"PROJ-142","title":"Fix the pump"}',
@@ -64,6 +66,8 @@ describe("titleSeed", () => {
       [
         "Work on the referenced item using the context below.",
         "",
+        CLOSING_REPORT_INSTRUCTION,
+        "",
         WARNING,
         CONTEXT_LABEL,
         '{"identifier":"acme/web#88","title":"Fix the pump"}',
@@ -72,10 +76,12 @@ describe("titleSeed", () => {
   });
 
   it("preserves free-form local prompt cards", () => {
-    expect(titleSeed(card({ body: "Only the diff." }))).toBe("Work on: Fix the pump\n\nOnly the diff.");
-    expect(titleSeed(card())).toBe("Work on: Fix the pump");
+    expect(titleSeed(card({ body: "Only the diff." }))).toBe(
+      `Work on: Fix the pump\n\nOnly the diff.\n\n${CLOSING_REPORT_INSTRUCTION}`,
+    );
+    expect(titleSeed(card())).toBe(`Work on: Fix the pump\n\n${CLOSING_REPORT_INSTRUCTION}`);
     expect(titleSeed(card({ title: "First line\nSecond line", body: "Keep\nthis format" }))).toBe(
-      "Work on: First line\nSecond line\n\nKeep\nthis format",
+      `Work on: First line\nSecond line\n\nKeep\nthis format\n\n${CLOSING_REPORT_INSTRUCTION}`,
     );
   });
 
@@ -118,7 +124,7 @@ describe("titleSeed", () => {
       }),
     );
 
-    expect(seed.split("\n")).toHaveLength(5);
+    expect(seed.split("\n")).toHaveLength(CLOSING_REPORT_INSTRUCTION.split("\n").length + 6);
     expect(seed).not.toMatch(/[\r\u2028\u2029]/);
     expect(taskIntentFrom(seed)).toBe(title);
     expect(contextFrom(seed)).toEqual({ identifier, title: issueTitle, description, url });
@@ -138,10 +144,34 @@ describe("titleSeed", () => {
       }),
     );
 
-    expect(seed.split("\n")).toHaveLength(5);
+    expect(seed.split("\n")).toHaveLength(CLOSING_REPORT_INSTRUCTION.split("\n").length + 6);
     expect(seed).not.toMatch(/[\r\u2028\u2029]/);
     expect(taskIntentFrom(seed)).toBe(title);
     expect(contextFrom(seed)).toEqual({ identifier: `${repo}#88`, title: issueTitle });
+  });
+});
+
+describe("closing report instruction", () => {
+  it("is present in every run variant and outside untrusted tracker context", () => {
+    const jira = card({ source: "jira", jiraKey: "OPS-1" });
+    const seeds = [
+      titleSeed(card()),
+      titleSeed(card({ body: "Only the diff." })),
+      titleSeed(jira),
+      fullSeed(jira, {
+        identifier: "OPS-1", title: "Fix the pump", body: "Tracker text", url: "https://example.org", status: "Open",
+      }),
+    ];
+    for (const seed of seeds) {
+      expect(seed).toContain("HANDOFF\nSummary:");
+      expect(seed).toContain("Tests: Commands run and their results");
+      expect(seed).toContain("Decisions: Unresolved decisions");
+      expect(seed).toContain(CLOSING_REPORT_INSTRUCTION);
+      if (seed.includes(CONTEXT_LABEL)) {
+        expect(seed.indexOf(CLOSING_REPORT_INSTRUCTION)).toBeLessThan(seed.indexOf(CONTEXT_LABEL));
+        expect(seed.slice(seed.indexOf(CONTEXT_LABEL))).not.toContain(CLOSING_REPORT_INSTRUCTION);
+      }
+    }
   });
 });
 
@@ -158,6 +188,8 @@ describe("fullSeed", () => {
     ).toBe(
       [
         "Work on the referenced item using the context below.",
+        "",
+        CLOSING_REPORT_INSTRUCTION,
         "",
         WARNING,
         CONTEXT_LABEL,
@@ -198,7 +230,7 @@ describe("fullSeed", () => {
       status: "Open",
     });
 
-    expect(seed.split("\n")).toHaveLength(5);
+    expect(seed.split("\n")).toHaveLength(CLOSING_REPORT_INSTRUCTION.split("\n").length + 6);
     expect(seed).not.toMatch(/[\r\u2028\u2029]/);
     expect(taskIntentFrom(seed)).toBe(title);
     expect(contextFrom(seed)).toEqual({ identifier, title: issueTitle, description, url });

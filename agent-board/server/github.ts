@@ -41,6 +41,32 @@ interface GitHubPull {
   draft?: boolean;
 }
 
+export interface GitHubPullOutcome {
+  number: number;
+  headSha: string;
+  url: string;
+}
+
+export interface GitHubCheckRun {
+  name: string;
+  status: string;
+  conclusion: string | null;
+}
+
+export interface GitHubCommitStatus {
+  context: string;
+  state: string;
+  description: string | null;
+}
+
+export interface GitHubCheckState {
+  runs: GitHubCheckRun[];
+  combined: {
+    state: string;
+    statuses: GitHubCommitStatus[];
+  };
+}
+
 interface GitHubReview {
   user?: { login?: string } | null;
   state?: string;
@@ -57,9 +83,11 @@ export interface PrGateRef {
   url: string;
 }
 
-/** The adapter plus the review-loop gate read. */
+/** The adapter plus the review-loop gate and outcome reads. */
 export interface GitHubAdapter extends IssueAdapter {
   reviewGates(): Promise<{ reviewRequested: PrGateRef[]; changesRequested: PrGateRef[] }>;
+  pullForBranch(repo: string, branch: string): Promise<GitHubPullOutcome | null>;
+  checkRuns(repo: string, sha: string): Promise<GitHubCheckState>;
 }
 
 const API = "https://api.github.com";
@@ -247,6 +275,24 @@ export function createGitHubAdapter(
         status: statusOf(pull.state, pull.draft),
         ...(decision ? { reviewDecision: decision } : {}),
       };
+    },
+
+    async pullForBranch(repo, branch) {
+      const head = `${repo.split("/")[0]}:${branch}`;
+      const pulls = await rest<Array<GitHubPull & { head: { sha: string } }>>(
+        `/repos/${repo}/pulls?state=open&head=${encodeURIComponent(head)}&per_page=100`,
+      );
+      const pull = pulls[0];
+      return pull ? { number: pull.number, headSha: pull.head.sha, url: pull.html_url } : null;
+    },
+
+    async checkRuns(repo, sha) {
+      const commit = encodeURIComponent(sha);
+      const [runResponse, combined] = await Promise.all([
+        rest<{ check_runs?: GitHubCheckRun[] }>(`/repos/${repo}/commits/${commit}/check-runs?per_page=100`),
+        rest<GitHubCheckState["combined"]>(`/repos/${repo}/commits/${commit}/status?per_page=100`),
+      ]);
+      return { runs: runResponse.check_runs ?? [], combined };
     },
 
     async reviewGates() {

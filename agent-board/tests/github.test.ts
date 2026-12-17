@@ -176,6 +176,52 @@ describe("createGitHubAdapter", () => {
   });
 });
 
+describe("outcome CI reads", () => {
+  it("finds an open PR by its head branch and returns its head SHA", async () => {
+    const request = vi.fn(async (_url: string) => jsonResponse([
+      { ...prItem({ number: 42 }), head: { ref: "feature/outcome", sha: "abc123" } },
+    ]));
+    const adapter = createGitHubAdapter(config, request as unknown as typeof fetch);
+    await expect(adapter.pullForBranch("acme/api", "feature/outcome")).resolves.toEqual({
+      number: 42,
+      headSha: "abc123",
+      url: "https://github.com/acme/api/pull/42",
+    });
+    const url = decodeURIComponent(String(request.mock.calls[0][0]));
+    expect(url).toContain("/repos/acme/api/pulls?state=open&head=acme:feature/outcome&per_page=100");
+  });
+
+  it("returns null when the branch has no open PR", async () => {
+    const adapter = createGitHubAdapter(config, vi.fn(async () => jsonResponse([])) as unknown as typeof fetch);
+    await expect(adapter.pullForBranch("acme/api", "no-pr")).resolves.toBeNull();
+  });
+
+  it("reads check runs and the combined commit status together", async () => {
+    const request = vi.fn(async (url: string) => {
+      if (url.includes("/check-runs")) {
+        return jsonResponse({ check_runs: [{ name: "test", status: "completed", conclusion: "success" }] });
+      }
+      if (url.endsWith("/status?per_page=100")) {
+        return jsonResponse({
+          state: "pending",
+          statuses: [{ context: "lint", state: "pending", description: "Running" }],
+        });
+      }
+      throw new Error(`unexpected url: ${url}`);
+    });
+    const adapter = createGitHubAdapter(config, request as unknown as typeof fetch);
+    await expect(adapter.checkRuns("acme/api", "abc123")).resolves.toEqual({
+      runs: [{ name: "test", status: "completed", conclusion: "success" }],
+      combined: {
+        state: "pending",
+        statuses: [{ context: "lint", state: "pending", description: "Running" }],
+      },
+    });
+    expect(request).toHaveBeenCalledTimes(2);
+    for (const call of request.mock.calls) expect(String(call[0])).toContain("/repos/acme/api/commits/abc123/");
+  });
+});
+
 describe("reviewGates", () => {
   it("lists review-requested PRs and authored PRs with changes requested", async () => {
     const request = vi.fn(async (url: string) => {

@@ -30,6 +30,7 @@ import { createLinearAdapter, type LinearAdapter } from "./linear";
 import { linkedAgentIds } from "../shared/lanes";
 import { createVault } from "./credentials";
 import { resolveCli, stopAgent } from "./stop";
+import { createReviewOutcome } from "./review";
 
 /**
  * RPC handlers. Each call re-reads the config document, so token edits in the
@@ -59,6 +60,10 @@ export function createHandlers(
   async function linear(): Promise<LinearAdapter> {
     return createLinearAdapter({ apiKey: vault.open("linear", await linearStore.readConfig()) });
   }
+
+  const reviewOutcome = createReviewOutcome({
+    readGitHubToken: async () => vault.open("github", await githubStore.readConfig()),
+  });
 
   return {
     jira: {
@@ -141,6 +146,10 @@ export function createHandlers(
         if (!config.credential) return null;
         return createLinearAdapter({ apiKey: vault.open("linear", config) }).chain(key);
       },
+    },
+
+    review: {
+      outcome: reviewOutcome,
     },
 
     board: {

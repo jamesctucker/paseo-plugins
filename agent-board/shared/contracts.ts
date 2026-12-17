@@ -208,6 +208,39 @@ export const boardCapabilitiesRpc = defineRpc({
   output: z.object({ canStop: z.boolean() }),
 });
 
+export const reviewOutcomeRpc = defineRpc({
+  name: "review.outcome",
+  input: z.object({ agentId: z.string() }),
+  output: z.object({
+    summary: z.string(),
+    tests: z.string().nullable(),
+    decisions: z.array(z.object({ text: z.string(), source: z.enum(["handoff", "inferred"]) })),
+    handoff: z.boolean(),
+    files: z.object({
+      files: z.array(z.object({
+        path: z.string(),
+        status: z.enum(["added", "modified", "deleted"]),
+        additions: z.number(),
+        deletions: z.number(),
+      })),
+      commitsAhead: z.number(),
+      uncommitted: z.boolean(),
+      scope: z.enum(["branch", "uncommitted", "none"]),
+      truncated: z.boolean(),
+    }).nullable(),
+    ci: z.object({
+      state: z.enum(["passing", "failing", "pending", "none"]),
+      url: z.string().nullable(),
+      checks: z.array(z.object({
+        name: z.string(),
+        state: z.enum(["pass", "fail", "pending", "skip"]),
+        detail: z.string(),
+      })),
+    }).nullable(),
+    fetchedAt: z.string(),
+  }),
+});
+
 export const spawnProviderRpc = defineRpc({
   name: "spawn.provider",
   input: z.object({ source: z.enum(["jira", "linear", "github", "prompt"]) }),

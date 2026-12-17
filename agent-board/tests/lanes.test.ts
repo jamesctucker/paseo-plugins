@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { focusRun, isDismissed, laneCounts, laneOf, linkedAgentIds, type LaneAgent } from "../shared/lanes";
+import { focusRun, isDismissed, laneCounts, laneOf, linkedAgentIds, visibleLane, type LaneAgent } from "../shared/lanes";
 
 function agent(overrides: Partial<LaneAgent> & { id: string }): LaneAgent {
   return {
@@ -50,6 +50,21 @@ describe("focusRun", () => {
     agents.delete("running");
     expect(focusRun(runs, agents, { done: "t" })).toBeNull();
   });
+
+  it("leaves an accepted finished run out of the focus", () => {
+    const runs = [{ agentId: "done", acceptedAt: "t" }];
+    const agents = new Map([["done", agent({ id: "done", attentionReason: "finished", requiresAttention: true })]]);
+    expect(focusRun(runs, agents, {})).toBeNull();
+  });
+});
+
+describe("visibleLane", () => {
+  it("keeps the two-argument form's existing review and dismissal behavior", () => {
+    const done = agent({ id: "done", requiresAttention: true, attentionReason: "finished" });
+    expect(visibleLane(done, {})).toBe("review");
+    expect(visibleLane(done, { done: done.updatedAt })).toBeNull();
+    expect(visibleLane(agent({ id: "running", status: "running" }), {})).toBe("running");
+  });
 });
 
 describe("linkedAgentIds", () => {
@@ -81,6 +96,24 @@ describe("laneCounts", () => {
     const cards = [{ runs: [{ agentId: "a" }, { agentId: "b" }] }, cardWithRun("b")];
     expect(laneCounts(cards, agents, { b: done.updatedAt })).toEqual({ needsYou: 1, running: 0, review: 0 });
     expect(laneCounts(cards, agents)).toEqual({ needsYou: 1, running: 0, review: 1 });
+  });
+
+  it("hides accepted review attention without hiding running or permission-blocked runs", () => {
+    const agents = new Map([
+      ["done", agent({ id: "done", attentionReason: "finished", requiresAttention: true })],
+      ["running", agent({ id: "running", status: "running" })],
+      ["blocked", agent({ id: "blocked", attentionReason: "permission", requiresAttention: true })],
+    ]);
+    const cards = [
+      {
+        runs: [
+          { agentId: "done", acceptedAt: "t" },
+          { agentId: "running", acceptedAt: "t" },
+          { agentId: "blocked", acceptedAt: "t" },
+        ],
+      },
+    ];
+    expect(laneCounts(cards, agents)).toEqual({ needsYou: 1, running: 1, review: 0 });
   });
 
   it("returns zeros when nothing is linked or live", () => {

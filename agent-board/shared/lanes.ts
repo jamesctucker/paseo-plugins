@@ -23,7 +23,7 @@ export function laneOf(agent: LaneAgent): Lane | null {
 
 interface LinkedCard {
   archivedAt?: string | null;
-  runs: readonly { agentId: string }[];
+  runs: readonly { agentId: string; acceptedAt?: string | null }[];
 }
 
 export function* linkedRuns<C extends LinkedCard>(cards: readonly C[]) {
@@ -42,13 +42,17 @@ export function linkedAgentIds(cards: readonly LinkedCard[]): Set<string> {
   return new Set(Array.from(linkedRuns(cards), ({ agentId }) => agentId));
 }
 
-export function visibleLane(agent: LaneAgent, dismissed: Record<string, string>): Lane | null {
+export function isAccepted(run: { acceptedAt?: string | null }): boolean {
+  return Boolean(run.acceptedAt);
+}
+
+export function visibleLane(agent: LaneAgent, dismissed: Record<string, string>, accepted = false): Lane | null {
   const lane = laneOf(agent);
-  return lane === "review" && isDismissed(agent, dismissed) ? null : lane;
+  return lane === "review" && (accepted || isDismissed(agent, dismissed)) ? null : lane;
 }
 
 /** One chip per card. Prefer a blocked run, then live work, then the newest review. */
-export function focusRun<R extends { agentId: string }, A extends LaneAgent>(
+export function focusRun<R extends { agentId: string; acceptedAt?: string | null }, A extends LaneAgent>(
   runs: readonly R[],
   agents: ReadonlyMap<string, A>,
   dismissed: Record<string, string>,
@@ -58,7 +62,7 @@ export function focusRun<R extends { agentId: string }, A extends LaneAgent>(
     const run = runs[index];
     const agent = agents.get(run.agentId);
     if (!agent) continue;
-    const lane = visibleLane(agent, dismissed);
+    const lane = visibleLane(agent, dismissed, isAccepted(run));
     if (!lane) continue;
     if (lane === "needsYou") return { run, agent, lane };
     if (!best || (lane === "running" && best.lane === "review")) best = { run, agent, lane };
@@ -72,10 +76,10 @@ export function laneCounts(
   dismissed: Record<string, string> = {},
 ): Record<Lane, number> {
   const counts: Record<Lane, number> = { needsYou: 0, running: 0, review: 0 };
-  for (const { agentId } of linkedRuns(cards)) {
+  for (const { card, index, agentId } of linkedRuns(cards)) {
     const agent = agents.get(agentId);
     if (!agent) continue;
-    const lane = visibleLane(agent, dismissed);
+    const lane = visibleLane(agent, dismissed, isAccepted(card.runs[index]));
     if (lane) counts[lane] += 1;
   }
   return counts;

@@ -24,6 +24,7 @@ export interface AgentEntry {
   title: string | null;
   requiresAttention: boolean;
   attentionReason: "finished" | "error" | "permission" | null;
+  lastError: string | null;
   pendingPermissions: PermissionRequestLite[];
   updatedAt: string;
   // Carried for linking agents the board didn't start: a run needs the
@@ -39,6 +40,7 @@ interface DirectoryAgent {
   title?: string | null;
   requiresAttention?: boolean;
   attentionReason?: AgentEntry["attentionReason"];
+  lastError?: string | null;
   pendingPermissions?: PermissionRequestLite[];
   updatedAt: string;
   archivedAt?: string | null;
@@ -82,6 +84,7 @@ function toEntry(agent: DirectoryAgent): AgentEntry {
     title: agent.title ?? null,
     requiresAttention: agent.requiresAttention ?? false,
     attentionReason: agent.attentionReason ?? null,
+    lastError: agent.lastError ?? null,
     pendingPermissions: agent.pendingPermissions ?? [],
     updatedAt: agent.updatedAt,
     workspaceId: agent.workspaceId ?? null,

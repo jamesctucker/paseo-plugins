@@ -41,7 +41,15 @@ bullet journal; it never replaces the tracker or the plan.
   PR worktree via SDK-native `checkoutSource`. The agent's first message is the prompt text,
   and the card mirrors the agent's state. Each tracker spawns on its own model lane (work for
   Jira, personal for Linear), overridable per run, and creative or unrouted Linear cards ask
-  once before spawning. Finished agents land in Review; Open jumps to the agent in Paseo.
+  once before spawning. Finished agents land in Review; the Review screen shows each
+  outcome, and Open jumps to the agent in Paseo.
+- **Outcome review**: finished runs open a Review screen (queue on the left, outcome on
+  the right): the agent's summary, changed files, agent-reported tests, CI, and open
+  decisions. **Inspect** opens the agent, **Continue** sends a follow-up to the same
+  agent, and **Accept** clears the run and finishes its card when no other run is live
+  (undoable). Board-spawned agents end with a `HANDOFF` closing report (summary, tests,
+  decisions); agents linked from elsewhere fall back to their final message. The board
+  never runs tests, never writes to a tracker, and never merges a pull request.
 - **Chains**: a Linear card's detail shows its whole chain — every issue in the project with
   state, in delegation order — so a stalled chain's resume point is one tap away.
 - **Utility rail**: labeled Backlog and Agents buttons sit above the official Jira, GitHub,

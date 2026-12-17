@@ -31,6 +31,7 @@ export interface RailProps {
   gates: Gate[];
   onOpenAgent(agentId: string): void;
   onOpenCard(cardId: string): void;
+  onOpenReview(): void;
   onStop(agentId: string): void;
   onDismiss(agentId: string, stamp: string): void;
   /** Resolves false when the removal did not save, so the row can uncheck. */
@@ -53,7 +54,7 @@ export function partitionRailRows(cards: BoardCard[], agents: Map<string, AgentE
   for (const { card, index, agentId } of linkedRuns(cards)) {
     const agent = agents.get(agentId);
     if (!agent) continue;
-    const lane = visibleLane(agent, dismissed);
+    const lane = visibleLane(agent, dismissed, Boolean(card.runs[index].acceptedAt));
     if (!lane) continue;
     const row = { agent, card, startedAt: Date.parse(card.runs[index].startedAt), runNumber: index + 1 };
     if (lane === "running") running.push(row);
@@ -82,6 +83,7 @@ export function Rail({
   gates,
   onOpenAgent,
   onOpenCard,
+  onOpenReview,
   onStop,
   onDismiss,
   onCompleteManualGate,
@@ -91,6 +93,7 @@ export function Rail({
   // still answers "is anything running?" at a glance.
   const [runningOpen, setRunningOpen] = useState(true);
   const [reviewOpen, setReviewOpen] = useState(true);
+  const finishedCount = review.filter(({ agent }) => agent.attentionReason !== "permission").length;
 
   return (
     <View style={{ paddingHorizontal: 12, paddingVertical: 10, gap: 4 }}>
@@ -162,6 +165,17 @@ export function Rail({
                 />
               ))}
             </View>
+          ) : null}
+          {finishedCount > 0 ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Open review for ${finishedCount} finished runs`}
+              onPress={onOpenReview}
+              style={{ flexDirection: "row", alignItems: "center", gap: 4, paddingVertical: 6, paddingHorizontal: 4 }}
+            >
+              <Text style={{ color: theme.colors.accent, fontSize: 12, fontWeight: "600" }}>Review {finishedCount}</Text>
+              <Icon name="ChevronRight" size={12} color={theme.colors.accent} />
+            </Pressable>
           ) : null}
           {review.length === 0 && gates.length === 0 && staleSources.length === 0 && !offline ? (
             <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12, paddingLeft: 2, paddingTop: 4 }}>

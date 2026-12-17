@@ -10,6 +10,7 @@ import { useBoardDoc } from "./client/board-doc";
 import { useGates } from "./client/gates";
 import { BoardScreen } from "./client/board";
 import { CardDetailScreen } from "./client/detail";
+import { ReviewScreen } from "./client/review";
 import { ConfigScreen } from "./client/config";
 
 /**
@@ -69,12 +70,13 @@ function BoardItem({ theme, host, currentScreen, openScreen }: PluginSidebarItem
 
 export default function contribute(client: PluginClientContext) {
   const openBoard = () => client.openScreen({ screenId: "board" });
+  const openReview = () => client.openScreen({ screenId: "review" });
   const openSettings = () => client.openSettings("config");
 
   client.addScreen({
     id: "board",
     title: "Agent Board",
-    Component: (props) => <BoardScreen {...props} onOpenSettings={openSettings} onOpenCard={openCard} />,
+    Component: (props) => <BoardScreen {...props} onOpenSettings={openSettings} onOpenCard={openCard} onOpenReview={openReview} />,
   });
 
   function openCard(cardId: string) {
@@ -85,6 +87,12 @@ export default function contribute(client: PluginClientContext) {
     id: "card",
     title: "Card",
     Component: (props) => <CardDetailScreen {...props} onOpenCard={openCard} onOpenBoard={openBoard} />,
+  });
+
+  client.addScreen({
+    id: "review",
+    title: "Review",
+    Component: (props) => <ReviewScreen {...props} onOpenBoard={openBoard} />,
   });
 
   client.addSettingsScreen({
@@ -108,6 +116,17 @@ export default function contribute(client: PluginClientContext) {
     keywords: ["board", "week", "backlog", "jira"],
     onSelect() {
       openBoard();
+    },
+  });
+
+  client.addCommandCenterItem({
+    id: "open-agent-board-review",
+    title: "Review finished agents",
+    icon: BOARD_ICON,
+    context: "global",
+    keywords: ["review", "finished", "accept", "outcome"],
+    onSelect() {
+      openReview();
     },
   });
 

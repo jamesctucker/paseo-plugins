@@ -15,11 +15,23 @@ export const UNDO_WINDOW_MS = 8_000;
 
 export interface ArchiveUndo {
   id: string;
-  /** Each archived card as it stood after archiving, in pre-archive list order. */
+  /** ISO stamp shared by every archive and acceptance write in the gesture. */
+  stamp: string;
+  /** Each affected card as it stood after the gesture, in pre-gesture list order. */
   cards: BoardCard[];
-  /** List index each snapshot occupied before archiving (same order as cards). */
+  /** List index each snapshot occupied before the gesture (same order as cards). */
   indexes: number[];
   expiresAt: number;
+}
+
+function createUndo(cards: BoardCard[], indexes: number[], stamp: string, now: number): ArchiveUndo {
+  return {
+    id: `undo-${now.toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+    stamp,
+    cards,
+    indexes,
+    expiresAt: now + UNDO_WINDOW_MS,
+  };
 }
 
 /**
@@ -43,32 +55,58 @@ export function recordArchive(
     return archived;
   });
   if (snapshots.length === 0) return { next, undo: null };
-  return {
-    next,
-    undo: {
-      id: `undo-${now.toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
-      cards: snapshots,
-      indexes,
-      expiresAt: now + UNDO_WINDOW_MS,
-    },
+  return { next, undo: createUndo(snapshots, indexes, stamp, now) };
+}
+
+/** Accept a run, archiving its card in the same gesture when no other run remains visible. */
+export function recordAccept(
+  cards: readonly BoardCard[],
+  target: { cardId: string; agentId: string },
+  stamp: string,
+  isLive: (agentId: string) => boolean,
+  now: number = Date.now(),
+): { next: BoardCard[]; undo: ArchiveUndo | null } {
+  const cardIndex = cards.findIndex((card) => card.id === target.cardId);
+  const card = cards[cardIndex];
+  const runIndex = card?.runs.findIndex((run) => run.agentId === target.agentId) ?? -1;
+  if (!card || runIndex < 0 || card.runs[runIndex].acceptedAt) return { next: [...cards], undo: null };
+
+  const acceptedCard = {
+    ...card,
+    runs: card.runs.map((run, index) => (index === runIndex ? { ...run, acceptedAt: stamp } : run)),
   };
+  const next = cards.map((current, index) => (index === cardIndex ? acceptedCard : current));
+  if (card.archivedAt || card.runs.some((run, index) => index !== runIndex && isLive(run.agentId))) {
+    return { next, undo: createUndo([acceptedCard], [cardIndex], stamp, now) };
+  }
+  return recordArchive(next, new Set([target.cardId]), stamp, now);
 }
 
 /**
- * Reverse a recorded archive against the current document. Cards still in the
- * doc un-archive in place (keeping any intervening edits); a card that
- * vanished mid-window is re-inserted at its original index.
+ * Reverse a recorded gesture against the current document. Cards still in the
+ * doc keep intervening edits and later archive stamps; a card that vanished
+ * mid-window is re-inserted at its original index.
  */
 export function applyArchiveUndo(cards: readonly BoardCard[], undo: ArchiveUndo): BoardCard[] {
   const snapshotIds = new Set(undo.cards.map((card) => card.id));
-  const next = cards.map((card) => (snapshotIds.has(card.id) ? { ...card, archivedAt: null } : card));
+  const clearAcceptance = (card: BoardCard): BoardCard => ({
+    ...card,
+    runs: card.runs.map((run) => (run.acceptedAt === undo.stamp ? { ...run, acceptedAt: null } : run)),
+  });
+  const next = cards.map((card) => {
+    if (!snapshotIds.has(card.id)) return card;
+    return {
+      ...clearAcceptance(card),
+      archivedAt: card.archivedAt === undo.stamp ? null : card.archivedAt,
+    };
+  });
   const present = new Set(next.map((card) => card.id));
   const inserts = undo.cards
     .map((card, i) => ({ card, index: undo.indexes[i] }))
     .filter(({ card }) => !present.has(card.id))
     .sort((a, b) => a.index - b.index);
   for (const { card, index } of inserts) {
-    next.splice(Math.min(index, next.length), 0, { ...card, archivedAt: null });
+    next.splice(Math.min(index, next.length), 0, { ...clearAcceptance(card), archivedAt: null });
   }
   return next;
 }
@@ -88,8 +126,12 @@ export function undoStillValid(cards: readonly BoardCard[], undo: ArchiveUndo): 
   return undo.cards.every((snap) => byId.get(snap.id)?.archivedAt === snap.archivedAt);
 }
 
-/** Bar copy: the single card's title, or the count for a group close-out. */
+/** Bar copy: acceptance-only gestures name runs; archive gestures keep the archive copy. */
 export function undoLabel(undo: ArchiveUndo): string {
+  if (undo.cards.every((card) => !card.archivedAt)) {
+    if (undo.cards.length === 1) return `Accepted “${undo.cards[0].title}”`;
+    return `Accepted ${undo.cards.length} runs`;
+  }
   if (undo.cards.length === 1) return `Archived “${undo.cards[0].title}”`;
   return `Archived ${undo.cards.length} cards`;
 }

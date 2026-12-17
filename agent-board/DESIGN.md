@@ -39,6 +39,9 @@ The host supplies the theme (14 tokens); the plugin colors everything from `them
 - **Header**: fixed height, bottom border 1px (today 2px accent), text bottom-aligned. No vertical day dividers; card spacing carries separation. Single chevrons move a day, double chevrons move a week, and Today returns to the leftmost position.
 - **Side panel**: 280–340px docked on desktop, one shared surface for Backlog or Agents. Compact layouts overlay it as a drawer.
 - **Utility rail**: persistent 48px strip with labeled Backlog and Agents buttons, count badges, and official tracker brand SVGs themed with `currentColor`.
+- **Review screen**: full page. A 300px queue column on surface0 plus a raised detail pane (surface1, border 1px, radius 10, padding 16) filling the rest. Queue rows carry a status dot, card title, mono key and up to three signal chips; the selected row is surface2 with an accent border. Compact layouts stack the queue and detail, with a Queue back control.
+- **Signal strip**: one bordered row of four stat cells (value 13px weight 600 over an uppercase caption 10px letterSpacing 0.4 in foregroundMuted) separated by 1px dividers. On compact it becomes a two-by-two grid.
+- **Outcome footer**: fixed bottom bar, top border 1px. Inspect is a ghost button, Continue is an input with Send, and Accept is the filled accent action at the right. On compact the input stacks above the action row.
 
 ## States
 

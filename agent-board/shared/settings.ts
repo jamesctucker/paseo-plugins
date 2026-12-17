@@ -12,6 +12,8 @@ export const CardRunSchema = z.object({
   agentId: z.string(),
   workspaceId: z.string(),
   startedAt: z.string(),
+  // Owner acceptance hides a finished outcome from Review; it is never written to a tracker.
+  acceptedAt: z.string().nullable().default(null),
 });
 
 export const BoardCardSchema = z.object({
@@ -55,7 +57,7 @@ export const BoardCardSchema = z.object({
 export const boardDoc = defineSettings({
   id: "board",
   scope: "host",
-  version: 10,
+  version: 11,
   schema: z.object({
     cards: z.array(BoardCardSchema).default([]),
     /** Monday of the week the rollover prompt was last answered, so it asks once a week. */
@@ -92,8 +94,9 @@ export const boardDoc = defineSettings({
   // undated state — every stored day is a string, so there is no backfill),
   // v9 traded the daily migration stamp for the weekly rollover stamp; v10
   // restored a separate daily stamp for earlier days within the current week.
-  // All but the v4 backfill ride schema defaults: every pre-v4 tracker card
-  // was a whole-issue task whose title is the issue's.
+  // v11 adds the run's acceptedAt, which rides the schema default, so there
+  // is no backfill. All but the v4 backfill ride schema defaults: every pre-v4
+  // tracker card was a whole-issue task whose title is the issue's.
   migrate: (values, fromVersion) => {
     if (fromVersion >= 9) return values;
     const stored = { ...((values ?? {}) as Record<string, unknown>) };
@@ -185,12 +188,13 @@ export const githubConfigDoc = defineSettings({
 export const DEFAULT_ASSIGNED_JQL =
   "assignee = currentUser() AND statusCategory != Done ORDER BY updated DESC";
 
-export interface BoardCard extends z.infer<typeof BoardCardSchema> {}
-export interface CardRun extends z.infer<typeof CardRunSchema> {}
+// Client card/document types include drafts not yet normalized by the schema's acceptedAt default.
+export type BoardCard = Omit<z.infer<typeof BoardCardSchema>, "runs"> & { runs: CardRun[] };
+export type CardRun = Omit<z.infer<typeof CardRunSchema>, "acceptedAt"> & { acceptedAt?: string | null };
 export interface JiraConfig extends z.infer<typeof jiraConfigDoc.schema> {}
 export interface GitHubConfig extends z.infer<typeof githubConfigDoc.schema> {}
 export interface LinearConfig extends z.infer<typeof linearConfigDoc.schema> {}
-export interface BoardValues extends z.infer<typeof boardDoc.schema> {}
+export type BoardValues = Omit<z.infer<typeof boardDoc.schema>, "cards"> & { cards: BoardCard[] };
 
 export function newCardId(): string {
   return `card-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;

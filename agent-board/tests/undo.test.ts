@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   applyArchiveUndo,
   isUndoLive,
+  recordAccept,
   recordArchive,
   UNDO_WINDOW_MS,
   undoLabel,
@@ -23,8 +24,78 @@ function card(id: string, partial: Partial<BoardCard> = {}): BoardCard {
   };
 }
 
+function run(agentId: string, acceptedAt: string | null = null): BoardCard["runs"][number] {
+  return { agentId, workspaceId: "w", startedAt: "2026-11-10T10:00:00.000Z", acceptedAt };
+}
+
 const STAMP = "2026-11-10T12:00:00.000Z";
 const NOW = Date.parse(STAMP);
+
+describe("recordAccept", () => {
+  it("archives with the only run and one undo restores both", () => {
+    const { next, undo } = recordAccept(
+      [card("a", { runs: [run("done")] })],
+      { cardId: "a", agentId: "done" },
+      STAMP,
+      () => false,
+      NOW,
+    );
+    expect(next[0].archivedAt).toBe(STAMP);
+    expect(next[0].runs[0].acceptedAt).toBe(STAMP);
+    expect(undo?.stamp).toBe(STAMP);
+    const restored = applyArchiveUndo(next, undo!);
+    expect(restored[0].archivedAt).toBeNull();
+    expect(restored[0].runs[0].acceptedAt).toBeNull();
+  });
+
+  it("only hides the accepted run while another run is live", () => {
+    const { next, undo } = recordAccept(
+      [card("a", { runs: [run("done"), run("running")] })],
+      { cardId: "a", agentId: "done" },
+      STAMP,
+      (agentId) => agentId === "running",
+      NOW,
+    );
+    expect(next[0].archivedAt).toBeNull();
+    expect(next[0].runs.map((run) => run.acceptedAt)).toEqual([STAMP, null]);
+    const restored = applyArchiveUndo(next, undo!);
+    expect(restored[0].runs.map((run) => run.acceptedAt)).toEqual([null, null]);
+  });
+
+  it("only hides the accepted run while another finished run still needs review", () => {
+    const { next } = recordAccept(
+      [card("a", { runs: [run("done"), run("finished")] })],
+      { cardId: "a", agentId: "done" },
+      STAMP,
+      (agentId) => agentId === "finished",
+      NOW,
+    );
+    expect(next[0].archivedAt).toBeNull();
+    expect(next[0].runs.map((run) => run.acceptedAt)).toEqual([STAMP, null]);
+  });
+
+  it("does nothing when the run was already accepted", () => {
+    const cards = [card("a", { runs: [run("done", "earlier")] })];
+    const { next, undo } = recordAccept(cards, { cardId: "a", agentId: "done" }, STAMP, () => false, NOW);
+    expect(next).toEqual(cards);
+    expect(next[0]).toBe(cards[0]);
+    expect(undo).toBeNull();
+  });
+
+  it("does not restore a card re-archived after the gesture", () => {
+    const { next, undo } = recordAccept(
+      [card("a", { runs: [run("done")] })],
+      { cardId: "a", agentId: "done" },
+      STAMP,
+      () => false,
+      NOW,
+    );
+    const later = "2026-11-10T12:00:05.000Z";
+    const rearchived = next.map((card) => ({ ...card, archivedAt: later }));
+    expect(undoStillValid(rearchived, undo!)).toBe(false);
+    expect(applyArchiveUndo(rearchived, undo!)[0].archivedAt).toBe(later);
+  });
+});
 
 describe("recordArchive", () => {
   it("archives only the targeted live cards and captures their pre-archive indexes", () => {
@@ -107,5 +178,17 @@ describe("isUndoLive / undoLabel", () => {
     expect(undoLabel(single)).toBe("Archived “fix retry”");
     const group = recordArchive([card("a"), card("b")], new Set(["a", "b"]), STAMP, NOW).undo!;
     expect(undoLabel(group)).toBe("Archived 2 cards");
+  });
+
+  it("names acceptance-only gestures", () => {
+    const accepted = recordAccept(
+      [card("a", { title: "fix retry", runs: [run("done"), run("other")] })],
+      { cardId: "a", agentId: "done" },
+      STAMP,
+      () => true,
+      NOW,
+    ).undo!;
+    expect(undoLabel(accepted)).toBe("Accepted “fix retry”");
+    expect(undoLabel({ ...accepted, cards: [card("a"), card("b")], indexes: [0, 1] })).toBe("Accepted 2 runs");
   });
 });
