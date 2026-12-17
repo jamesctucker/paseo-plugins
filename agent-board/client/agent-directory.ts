@@ -1,5 +1,6 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { usePaseo } from "@getpaseo/plugin/client";
+import { AGENT_PAGE_LIMIT, createSnapshotLander } from "./agent-pages";
 
 /**
  * Live agent directory for the rail, card chips, and the sidebar counts. One
@@ -98,14 +99,42 @@ function upsert(agent: DirectoryAgent) {
   emit();
 }
 
+function applyUpdate(message: any) {
+  if (message.type !== "agent_update") return;
+  const update = message.payload as
+    | { kind: "upsert"; agent: DirectoryAgent }
+    | { kind?: string; agentId?: string };
+  if (update.kind === "upsert" && "agent" in update) upsert(update.agent);
+  else if ("agentId" in update && update.agentId) {
+    const next = new Map(store.state.agents);
+    next.delete(update.agentId as string);
+    store.state = { ...store.state, agents: next };
+    emit();
+  }
+}
+
 function open(paseo: any) {
   store.paseo = paseo;
   let release: (() => void) | null = null;
   let stopped = false;
 
+  const lander = createSnapshotLander<DirectoryAgent>({
+    replace: (entries) => {
+      if (stopped) return;
+      const next = new Map<string, AgentEntry>();
+      for (const { agent } of entries) {
+        if (agent.archivedAt) continue;
+        next.set(agent.id, toEntry(agent));
+      }
+      store.state = { agents: next, offline: false };
+      emit();
+    },
+    update: applyUpdate,
+  });
+
   store.state = { ...store.state, offline: false };
   paseo.agents
-    .list({ subscribe: {} })
+    .list({ subscribe: {}, page: { limit: AGENT_PAGE_LIMIT } })
     .then(({ subscription }: any) => {
       if (stopped) {
         void subscription.release();
@@ -113,28 +142,8 @@ function open(paseo: any) {
       }
       release = () => void subscription.release();
       subscription.subscribe({
-        snapshot: ({ entries }: any) => {
-          const next = new Map<string, AgentEntry>();
-          for (const { agent } of entries) {
-            if (agent.archivedAt) continue;
-            next.set(agent.id, toEntry(agent));
-          }
-          store.state = { agents: next, offline: false };
-          emit();
-        },
-        update: (message: any) => {
-          if (message.type !== "agent_update") return;
-          const update = message.payload as
-            | { kind: "upsert"; agent: DirectoryAgent }
-            | { kind?: string; agentId?: string };
-          if (update.kind === "upsert" && "agent" in update) upsert(update.agent);
-          else if ("agentId" in update && update.agentId) {
-            const next = new Map(store.state.agents);
-            next.delete(update.agentId as string);
-            store.state = { ...store.state, agents: next };
-            emit();
-          }
-        },
+        snapshot: (snapshot: any) => lander.snapshot(snapshot, (input) => paseo.agents.list(input)),
+        update: (message: any) => lander.update(message),
         error: () => {
           store.state = { ...store.state, offline: true };
           emit();

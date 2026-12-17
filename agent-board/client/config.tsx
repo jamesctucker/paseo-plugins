@@ -6,7 +6,15 @@ import { useRpc, useSettings } from "@getpaseo/plugin/client";
 import { SettingsAction, SettingsCard, SettingsInput, SettingsSection } from "@getpaseo/plugin/client/ui";
 import type { z } from "zod";
 import { sealCredentialRpc } from "../shared/contracts";
-import { githubConfigDoc, jiraConfigDoc, linearConfigDoc } from "../shared/settings";
+import {
+  githubConfigDoc,
+  jiraConfigDoc,
+  linearConfigDoc,
+  type GitHubConfig,
+  type JiraConfig,
+  type LinearConfig,
+} from "../shared/settings";
+import { saveSettings } from "./settings-save";
 
 type Ready<S extends z.ZodType> = Extract<SettingsState<S>, { status: "ready" }>;
 type Sources = {
@@ -41,7 +49,7 @@ function ConfigForm({ jira, github, linear }: Sources) {
   const seal = useRpc(sealCredentialRpc);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");
-  const [attempt, setAttempt] = useState(0);
+  const [attempts, setAttempts] = useState({ jira: 0, github: 0, linear: 0 });
   const [jiraDraft, setJira] = useState(jira.values);
   const [linearDraft, setLinear] = useState(linear.values);
   // Pin each revision to the displayed values. A change in a second window
@@ -86,7 +94,7 @@ function ConfigForm({ jira, github, linear }: Sources) {
     return (
       <>
         <SettingsInput
-          key={channel + attempt + String(remove)}
+          key={channel + attempts[channel] + String(remove)}
           label={label}
           hint={remove ? "Will be removed on save" : configured ? "Saved on host. Leave blank to keep." : "Encrypted on the host"}
           placeholder={configured ? "Replace credential" : "Enter credential"}
@@ -106,35 +114,53 @@ function ConfigForm({ jira, github, linear }: Sources) {
     );
   }
 
-  async function credential(channel: keyof Sources) {
-    const secret = edits[channel];
-    if (secret === undefined) return base[channel].values.credential;
-    if (secret === null) return "";
-    const account = channel === "jira" ? { domain: jiraDraft.domain, email: jiraDraft.email } : {};
-    return (await seal({ channel, secret, ...account })).credential;
-  }
-
   async function save() {
     if (!dirty || saving || needsToken) return;
     setSaving(true);
     try {
-      for (const channel of ["jira", "github", "linear"] as const) {
-        const draft = { jira: jiraDraft, github: base.github.values, linear: linearDraft }[channel];
-        if (!changed[channel] && edits[channel] === undefined) continue;
-        const values = { ...draft, credential: await credential(channel) };
-        const result = await write[channel]({ values, revision: base[channel].revision });
-        if (result.status !== "saved") throw new Error();
-        const updated = { revision: result.revision, values };
-        setBase((previous) => ({ ...previous, [channel]: updated }));
+      const result = await saveSettings<JiraConfig | GitHubConfig | LinearConfig>(
+        {
+          jira: {
+            revision: base.jira.revision,
+            values: jiraDraft,
+            changed: changed.jira,
+            edit: edits.jira,
+            account: { domain: jiraDraft.domain, email: jiraDraft.email },
+          },
+          github: {
+            revision: base.github.revision,
+            values: base.github.values,
+            changed: changed.github,
+            edit: edits.github,
+          },
+          linear: {
+            revision: base.linear.revision,
+            values: linearDraft,
+            changed: changed.linear,
+            edit: edits.linear,
+          },
+        },
+        { seal, write: (channel, input) => write[channel](input) },
+      );
+      for (const { channel, revision, values } of result.saved) {
+        setBase((previous) => ({ ...previous, [channel]: { revision, values } }));
         if (channel === "jira") setJira(jiraConfigDoc.schema.parse(values));
         if (channel === "linear") setLinear(linearConfigDoc.schema.parse(values));
+        setEdits((previous) => {
+          const next = { ...previous };
+          delete next[channel];
+          return next;
+        });
+        setAttempts((previous) => ({ ...previous, [channel]: previous[channel] + 1 }));
       }
-      setMessage("Saved");
+      setMessage(
+        result.failed === null
+          ? "Saved"
+          : "Some changes could not be saved. Your edits are still here; retry to save them.",
+      );
     } catch {
-      setMessage("Some changes could not be saved. Reopen settings to check before retrying.");
+      setMessage("Some changes could not be saved. Your edits are still here; retry to save them.");
     } finally {
-      setAttempt((n) => n + 1);
-      setEdits({});
       setSaving(false);
     }
   }

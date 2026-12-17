@@ -148,6 +148,74 @@ describe("gate refresh", () => {
     expect(reviewGates).toHaveBeenCalledTimes(2);
   });
 
+  it("chunks Jira status reads and merges every batch", async () => {
+    const keys = Array.from({ length: 120 }, (_, index) => `OPS-${index + 1}`);
+    const jiraStatuses = vi.fn(async ({ keys }: { keys: string[] }) => ({
+      statuses: Object.fromEntries(keys.map((key) => [key, { status: "In Progress", done: false }])),
+    }));
+    const store = createGateRefresh();
+    await store.update({ jira: keys, linear: [], chains: [] }, fetchers({ jiraStatuses }));
+
+    expect(jiraStatuses).toHaveBeenCalledTimes(3);
+    expect(jiraStatuses.mock.calls.map(([input]) => input.keys.length)).toEqual([50, 50, 20]);
+    expect(store.getData().freshStatuses).toEqual(
+      Object.fromEntries(keys.map((key) => [`jira:${key}`, { status: "In Progress", done: false }])),
+    );
+    expect(store.getData().staleSources).toEqual([]);
+  });
+
+  it("keeps successful Jira batches when another batch fails", async () => {
+    const keys = Array.from({ length: 120 }, (_, index) => `OPS-${index + 1}`);
+    const jiraStatuses = vi.fn(async ({ keys }: { keys: string[] }) => {
+      if (keys[0] === "OPS-51") throw new Error("Jira batch failed");
+      return { statuses: Object.fromEntries(keys.map((key) => [key, { status: "In Progress", done: false }])) };
+    });
+    const store = createGateRefresh();
+    await store.update({ jira: keys, linear: [], chains: [] }, fetchers({ jiraStatuses }));
+
+    const successfulKeys = [...keys.slice(0, 50), ...keys.slice(100)];
+    expect(jiraStatuses).toHaveBeenCalledTimes(3);
+    expect(jiraStatuses.mock.calls.map(([input]) => input.keys.length)).toEqual([50, 50, 20]);
+    expect(store.getData().freshStatuses).toEqual(
+      Object.fromEntries(successfulKeys.map((key) => [`jira:${key}`, { status: "In Progress", done: false }])),
+    );
+    expect(store.getData().staleSources).toEqual(["Jira"]);
+  });
+
+  it("chunks Linear status reads and merges every batch", async () => {
+    const keys = Array.from({ length: 120 }, (_, index) => `ENG-${index + 1}`);
+    const linearStatuses = vi.fn(async ({ keys }: { keys: string[] }) => ({
+      statuses: Object.fromEntries(keys.map((key) => [key, { status: "In Progress", done: false }])),
+    }));
+    const store = createGateRefresh();
+    await store.update({ jira: [], linear: keys, chains: [] }, fetchers({ linearStatuses }));
+
+    expect(linearStatuses).toHaveBeenCalledTimes(3);
+    expect(linearStatuses.mock.calls.map(([input]) => input.keys.length)).toEqual([50, 50, 20]);
+    expect(store.getData().freshStatuses).toEqual(
+      Object.fromEntries(keys.map((key) => [`linear:${key}`, { status: "In Progress", done: false }])),
+    );
+    expect(store.getData().staleSources).toEqual([]);
+  });
+
+  it("keeps successful Linear batches when another batch fails", async () => {
+    const keys = Array.from({ length: 120 }, (_, index) => `ENG-${index + 1}`);
+    const linearStatuses = vi.fn(async ({ keys }: { keys: string[] }) => {
+      if (keys[0] === "ENG-51") throw new Error("Linear batch failed");
+      return { statuses: Object.fromEntries(keys.map((key) => [key, { status: "In Progress", done: false }])) };
+    });
+    const store = createGateRefresh();
+    await store.update({ jira: [], linear: keys, chains: [] }, fetchers({ linearStatuses }));
+
+    const successfulKeys = [...keys.slice(0, 50), ...keys.slice(100)];
+    expect(linearStatuses).toHaveBeenCalledTimes(3);
+    expect(linearStatuses.mock.calls.map(([input]) => input.keys.length)).toEqual([50, 50, 20]);
+    expect(store.getData().freshStatuses).toEqual(
+      Object.fromEntries(successfulKeys.map((key) => [`linear:${key}`, { status: "In Progress", done: false }])),
+    );
+    expect(store.getData().staleSources).toEqual(["Linear"]);
+  });
+
   it("bounds Linear chain fanout", async () => {
     const releases: (() => void)[] = [];
     let active = 0;

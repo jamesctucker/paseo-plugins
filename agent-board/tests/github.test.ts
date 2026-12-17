@@ -19,6 +19,16 @@ function jsonResponse(body: unknown, status = 200, headers: Record<string, strin
 
 const config = { token: "ghp_test" };
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
 function prItem(overrides: Record<string, unknown> = {}) {
   return {
     number: 42,
@@ -243,6 +253,51 @@ describe("reviewGates", () => {
     });
     const adapter = createGitHubAdapter(config, request as unknown as typeof fetch);
     await expect(adapter.reviewGates()).rejects.toThrow("GitHub request failed with HTTP 503");
+  });
+
+  it("settles every decision worker before rejecting", async () => {
+    const authored = Array.from({ length: 4 }, (_, index) => prItem({ number: index + 1 }));
+    const second = deferred<Response>();
+    const third = deferred<Response>();
+    const unhandled = vi.fn();
+    let decisionCalls = 0;
+    let callsAtRejection = -1;
+    process.on("unhandledRejection", unhandled);
+    try {
+      const request = vi.fn(async (url: string) => {
+        if (url.includes("review-requested")) return jsonResponse({ items: [] });
+        if (url.includes("author%3A%40me")) return jsonResponse({ items: authored });
+        if (url.includes("/reviews")) {
+          decisionCalls++;
+          if (url.includes("/pulls/1/reviews")) return jsonResponse({}, 503);
+          if (url.includes("/pulls/2/reviews")) return second.promise;
+          if (url.includes("/pulls/3/reviews")) return third.promise;
+          throw new Error(`decision read started after a failure: ${url}`);
+        }
+        throw new Error(`unexpected url: ${url}`);
+      });
+      const adapter = createGitHubAdapter(config, request as unknown as typeof fetch);
+      const pending = adapter.reviewGates().catch((error) => {
+        callsAtRejection = decisionCalls;
+        throw error;
+      });
+      const rejection = expect(pending).rejects.toThrow("GitHub request failed with HTTP 503");
+
+      await vi.waitFor(() => expect(decisionCalls).toBe(3));
+      second.resolve(jsonResponse([]));
+      // Pull 1 already failed, so the freed worker must not start pull 4.
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(decisionCalls).toBe(3);
+      third.resolve(jsonResponse({}, 503));
+      await rejection;
+
+      expect(callsAtRejection).toBe(decisionCalls);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(decisionCalls).toBe(3);
+      expect(unhandled).not.toHaveBeenCalled();
+    } finally {
+      process.off("unhandledRejection", unhandled);
+    }
   });
 
   it("includes review-requested PRs in the sheet listing", async () => {

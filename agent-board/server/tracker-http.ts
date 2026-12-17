@@ -15,6 +15,7 @@ export async function trackerRequest<T>(
     response = await request(url, { ...init, signal: controller.signal, redirect: "error" });
     return await read(response);
   } catch (cause) {
+    if (response) void response.body?.cancel().catch(() => {});
     if (controller.signal.aborted) throw onFailure(`request timed out after ${TIMEOUT_MS / 1000} seconds`);
     if (response) throw cause;
     const reason = cause instanceof Error && cause.cause instanceof Error ? cause.cause : cause;

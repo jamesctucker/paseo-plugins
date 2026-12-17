@@ -260,17 +260,27 @@ export function createGitHubAdapter(
       let nextIndex = 0;
 
       // A failed decision rejects reviewGates so callers keep their last good
-      // gates instead of replacing a real changes-requested state with pending.
+      // gates. Every worker settles first so refreshes cannot overlap, and once
+      // one read fails the others stop starting new ones.
+      let failed = false;
       async function readDecisions(): Promise<void> {
-        while (nextIndex < candidates.length) {
+        while (!failed && nextIndex < candidates.length) {
           const index = nextIndex++;
           const item = candidates[index];
-          decisions[index] = await reviewDecision(repoOf(item), item.number);
+          try {
+            decisions[index] = await reviewDecision(repoOf(item), item.number);
+          } catch (error) {
+            failed = true;
+            throw error;
+          }
         }
       }
-      await Promise.all(
+      const results = await Promise.allSettled(
         Array.from({ length: Math.min(REVIEW_PARALLELISM, candidates.length) }, () => readDecisions()),
       );
+      for (const result of results) {
+        if (result.status === "rejected") throw result.reason;
+      }
       for (const [index, item] of candidates.entries()) {
         if (decisions[index] === "changes_requested") changesRequested.push(toGateRef(item));
       }

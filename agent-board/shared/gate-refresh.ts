@@ -2,7 +2,8 @@ import type { ChainInfo, FreshStatus, PrGateRef } from "./gates";
 
 const TTL = 2 * 60 * 1000;
 const MAX_CHAIN_KEYS = 10;
-const LINEAR_CONCURRENCY = 3;
+const STATUS_BATCH_SIZE = 50;
+const TRACKER_CONCURRENCY = 3;
 const SOURCE_ORDER = ["Jira", "GitHub", "Linear"] as const;
 
 export type GateSource = (typeof SOURCE_ORDER)[number];
@@ -52,6 +53,14 @@ function normalizeKeys(keys: GateRefreshKeys): GateRefreshKeys {
 
 function signature(keys: GateRefreshKeys): string {
   return `${[...keys.jira].sort().join(",")}|${[...keys.linear].sort().join(",")}|${[...keys.chains].sort().join(",")}`;
+}
+
+function statusBatches(keys: readonly string[]): string[][] {
+  const batches: string[][] = [];
+  for (let index = 0; index < keys.length; index += STATUS_BATCH_SIZE) {
+    batches.push(keys.slice(index, index + STATUS_BATCH_SIZE));
+  }
+  return batches;
 }
 
 function emptyData(): GateData {
@@ -149,16 +158,21 @@ export function createGateRefresh(ttl = TTL): GateRefreshStore {
         lastSignature = signature(keys);
         const jobs: Promise<void>[] = [];
 
-        jobs.push(
-          (async () => {
-            try {
-              const { statuses } = keys.jira.length > 0 ? await fetchers.jiraStatuses({ keys: [...keys.jira] }) : { statuses: {} };
-              commit("Jira", false, (current) => mergeStatuses(current, "jira", keys.jira, statuses, latest!.keys));
-            } catch {
-              commit("Jira", true);
-            }
-          })(),
-        );
+        let jiraFailed = false;
+        const completeJira = (failed: boolean, update?: (current: GateData) => GateData) => {
+          jiraFailed ||= failed;
+          commit("Jira", jiraFailed, update);
+        };
+        const jiraTasks = statusBatches(keys.jira).map((batch) => async () => {
+          try {
+            const { statuses } = await fetchers.jiraStatuses({ keys: [...batch] });
+            completeJira(false, (current) => mergeStatuses(current, "jira", batch, statuses, latest!.keys));
+          } catch {
+            completeJira(true);
+          }
+        });
+        if (jiraTasks.length === 0) jiraTasks.push(async () => completeJira(false));
+        jobs.push(runLimited(jiraTasks, TRACKER_CONCURRENCY));
 
         jobs.push(
           (async () => {
@@ -181,11 +195,11 @@ export function createGateRefresh(ttl = TTL): GateRefreshStore {
           commit("Linear", linearFailed, update);
         };
         const linearTasks: (() => Promise<void>)[] = [];
-        if (keys.linear.length > 0) {
+        for (const batch of statusBatches(keys.linear)) {
           linearTasks.push(async () => {
             try {
-              const { statuses } = await fetchers.linearStatuses({ keys: [...keys.linear] });
-              completeLinear(false, (current) => mergeStatuses(current, "linear", keys.linear, statuses, latest!.keys));
+              const { statuses } = await fetchers.linearStatuses({ keys: [...batch] });
+              completeLinear(false, (current) => mergeStatuses(current, "linear", batch, statuses, latest!.keys));
             } catch {
               completeLinear(true);
             }
@@ -203,7 +217,7 @@ export function createGateRefresh(ttl = TTL): GateRefreshStore {
         }
         if (linearTasks.length === 0) linearTasks.push(async () => completeLinear(false));
         // Statuses and chain reads share one pool so a large board cannot fan out unbounded RPCs.
-        jobs.push(runLimited(linearTasks, LINEAR_CONCURRENCY));
+        jobs.push(runLimited(linearTasks, TRACKER_CONCURRENCY));
 
         await Promise.all(jobs);
         data = { ...prune(data, latest!.keys), fetchedAt: Date.now() };
