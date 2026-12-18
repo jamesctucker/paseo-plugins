@@ -1,0 +1,45 @@
+{
+  "name": "paseo-excalidraw",
+  "private": true,
+  "version": "0.1.0",
+  "files": [
+    "paseo-plugin.json",
+    "OVERVIEW.md",
+    "OVERVIEW.*.md",
+    "index.client.ts",
+    "index.client.tsx",
+    "index.server.ts",
+    "index.server.tsx",
+    "client/",
+    "server/",
+    "shared/",
+    "editor/",
+    "package-lock.json"
+  ],
+  "scripts": {
+    "typecheck": "npm run build && tsc --noEmit",
+    "build": "node editor/build.mjs",
+    "test": "vitest run",
+    "test:browser": "npm run build && node tests/browser.mjs"
+  },
+  "devDependencies": {
+    "@excalidraw/excalidraw": "^0.18.0",
+    "@getpaseo/plugin": "0.21.6",
+    "@tanstack/react-query": "^5.90.11",
+    "@types/node": "^20.9.0",
+    "@types/react": "~19.2.0",
+    "@types/react-dom": "19.2",
+    "esbuild": "^0.28.2",
+    "playwright-core": "^1.66.1",
+    "prettier": "^3.10.3",
+    "react": "19.1.0",
+    "react-dom": "^19.1.0",
+    "react-native": "0.81.5",
+    "typescript": "^5.9.3",
+    "vite": "^6.4.6",
+    "vitest": "^3.2.6",
+    "zod": "^4.4.3"
+  },
+  "license": "MIT",
+  "description": "Edit workspace diagrams in Excalidraw and review proposed agent changes."
+}

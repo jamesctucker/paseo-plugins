@@ -1,0 +1,12 @@
+{
+  "id": "excalidraw",
+  "name": "Excalidraw",
+  "description": "Edit workspace diagrams in Excalidraw and review proposed agent changes.",
+  "requirements": {
+    "paseo": ">=0.21.6"
+  },
+  "build": [
+    ["npm", "ci", "--include=dev", "--ignore-scripts"],
+    ["npm", "run", "build"]
+  ]
+}
