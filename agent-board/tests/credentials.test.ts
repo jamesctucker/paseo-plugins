@@ -98,7 +98,7 @@ it("unseals only for tracker requests and never returns secrets to a Run or revi
     { readConfig: async () => jiraConfigDoc.schema.parse({}) },
     { readConfig: async () => github },
     { readConfig: async () => linearConfigDoc.schema.parse({}) },
-    { readConfig: async () => boardDoc.schema.parse({}) },
+    { readConfig: async () => boardDoc.schema.parse({ selectedIntegrations: ["github"] }) },
     vault,
   );
   const provider = await handlers.spawn.provider({ source: "github" });

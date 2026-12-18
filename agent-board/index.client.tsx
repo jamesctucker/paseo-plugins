@@ -13,6 +13,7 @@ import { CardDetailScreen } from "./client/detail";
 import { ReviewScreen } from "./client/review";
 import { WeekReviewScreen } from "./client/week-review";
 import { ConfigScreen } from "./client/config";
+import { IntegrationsScreen } from "./client/integrations";
 
 /**
  * Client entry: the board screen, the card detail screen, the settings screen,
@@ -73,12 +74,19 @@ export default function contribute(client: PluginClientContext) {
   const openBoard = () => client.openScreen({ screenId: "board" });
   const openReview = () => client.openScreen({ screenId: "review" });
   const openWeekReview = () => client.openScreen({ screenId: "week-review" });
+  const openIntegrations = () => client.openScreen({ screenId: "integrations" });
   const openSettings = () => client.openSettings("config");
 
   client.addScreen({
     id: "board",
     title: "Agent Board",
-    Component: (props) => <BoardScreen {...props} onOpenSettings={openSettings} onOpenCard={openCard} onOpenReview={openReview} onOpenWeekReview={openWeekReview} />,
+    Component: (props) => <BoardScreen {...props} onOpenSettings={openSettings} onOpenIntegrations={openIntegrations} onOpenCard={openCard} onOpenReview={openReview} onOpenWeekReview={openWeekReview} />,
+  });
+
+  client.addScreen({
+    id: "integrations",
+    title: "Integrations",
+    Component: (props) => <IntegrationsScreen {...props} onOpenBoard={openBoard} onOpenSettings={openSettings} />,
   });
 
   client.addScreen({
@@ -107,7 +115,7 @@ export default function contribute(client: PluginClientContext) {
     id: "config",
     title: "Agent Board",
     icon: BOARD_ICON,
-    Component: ConfigScreen,
+    Component: (props) => <ConfigScreen {...props} onOpenIntegrations={openIntegrations} />,
   });
 
   client.addSidebarHeaderItem({
@@ -124,6 +132,17 @@ export default function contribute(client: PluginClientContext) {
     keywords: ["board", "week", "backlog", "jira"],
     onSelect() {
       openBoard();
+    },
+  });
+
+  client.addCommandCenterItem({
+    id: "open-agent-board-integrations",
+    title: "Manage Agent Board integrations",
+    icon: "Blocks",
+    context: "global",
+    keywords: ["integrations", "jira", "github", "linear"],
+    onSelect() {
+      openIntegrations();
     },
   });
 

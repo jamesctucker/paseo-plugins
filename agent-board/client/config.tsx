@@ -23,7 +23,7 @@ type Sources = {
   linear: Ready<typeof linearConfigDoc.schema>;
 };
 
-export function ConfigScreen({ theme, host }: PluginSurfaceProps) {
+export function ConfigScreen({ theme, host, onOpenIntegrations }: PluginSurfaceProps & { onOpenIntegrations(): void }) {
   const jira = useSettings(jiraConfigDoc);
   const github = useSettings(githubConfigDoc);
   const linear = useSettings(linearConfigDoc);
@@ -35,7 +35,7 @@ export function ConfigScreen({ theme, host }: PluginSurfaceProps) {
       </Text>
     );
   }
-  return <ConfigForm key={host.id} jira={jira} github={github} linear={linear} />;
+  return <ConfigForm key={host.id} jira={jira} github={github} linear={linear} onOpenIntegrations={onOpenIntegrations} />;
 }
 
 const writes = {
@@ -44,7 +44,7 @@ const writes = {
   linear: settingsRpc(linearConfigDoc.id).write,
 };
 
-function ConfigForm({ jira, github, linear }: Sources) {
+function ConfigForm({ jira, github, linear, onOpenIntegrations }: Sources & { onOpenIntegrations(): void }) {
   const write = { jira: useRpc(writes.jira), github: useRpc(writes.github), linear: useRpc(writes.linear) };
   const seal = useRpc(sealCredentialRpc);
   const [saving, setSaving] = useState(false);
@@ -167,6 +167,16 @@ function ConfigForm({ jira, github, linear }: Sources) {
 
   return (
     <View style={{ gap: 8 }}>
+      <SettingsSection title="Integrations">
+        <SettingsCard>
+          <SettingsAction
+            label="Board integrations"
+            hint="Choose which trackers appear on Agent Board. Credentials and existing cards are preserved when you remove one."
+            actionLabel="Manage"
+            onPress={onOpenIntegrations}
+          />
+        </SettingsCard>
+      </SettingsSection>
       <SettingsSection title="Jira">
         <SettingsCard>
           <SettingsInput label="Site domain" hint="Atlassian site name, HTTPS URL or trusted host" placeholder="acme" {...jiraField("domain")} />

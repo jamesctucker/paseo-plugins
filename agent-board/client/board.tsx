@@ -22,6 +22,7 @@ import { useBoardDoc } from "./board-doc";
 import { agentMatchText, linkSuggestions } from "../shared/links";
 import { focusRun } from "../shared/lanes";
 import { blockedByLive, handoffReady } from "../shared/depends";
+import { visibleIntegrations } from "../shared/integrations";
 import { useGates } from "./gates";
 import { CardRow } from "./card-row";
 import { UtilityRail, type Channel, type UtilityPanel } from "./dock";
@@ -60,6 +61,7 @@ import {
 
 export interface BoardScreenProps extends PluginScreenProps {
   onOpenSettings(): void;
+  onOpenIntegrations(): void;
   onOpenCard(cardId: string): void;
   onOpenReview(): void;
   onOpenWeekReview(): void;
@@ -68,8 +70,9 @@ export interface BoardScreenProps extends PluginScreenProps {
 /** Past which a slide reads as "a week", in days. */
 const WEEK_SLIDE = 7;
 
-export function BoardScreen({ theme, host, layout, navigation, onOpenSettings, onOpenCard, onOpenReview, onOpenWeekReview }: BoardScreenProps) {
+export function BoardScreen({ theme, host, layout, navigation, onOpenSettings, onOpenIntegrations, onOpenCard, onOpenReview, onOpenWeekReview }: BoardScreenProps) {
   const board = useBoardDoc();
+  const addedChannels = visibleIntegrations(board.values.selectedIntegrations);
   const searchIssues = useRpc(issueSearchRpc);
   const searchLinear = useRpc(linearSearchRpc);
   const getPr = useRpc(githubGetRpc);
@@ -111,6 +114,10 @@ export function BoardScreen({ theme, host, layout, navigation, onOpenSettings, o
   const [canStop, setCanStop] = useState(false);
   const [stoppingIds, setStoppingIds] = useState<ReadonlySet<string>>(new Set());
   const quickAddInput = useRef<TextInput | null>(null);
+
+  useEffect(() => {
+    if (openChannel && !board.values.selectedIntegrations.includes(openChannel)) setOpenChannel(null);
+  }, [openChannel, board.values.selectedIntegrations]);
 
   useEffect(() => {
     let cancelled = false;
@@ -725,7 +732,16 @@ export function BoardScreen({ theme, host, layout, navigation, onOpenSettings, o
   );
 
   const emptyBoard = (
-    <EmptyBoard theme={theme} onAddFromChannel={() => setOpenChannel("jira")} onNewPrompt={() => quickAddInput.current?.focus()} />
+    <EmptyBoard
+      theme={theme}
+      channelName={addedChannels[0]?.name ?? null}
+      onAddFromChannel={() => {
+        const first = addedChannels[0];
+        if (first) setOpenChannel(first.id);
+        else onOpenIntegrations();
+      }}
+      onNewPrompt={() => quickAddInput.current?.focus()}
+    />
   );
 
   const quickAddField = (
@@ -865,11 +881,13 @@ export function BoardScreen({ theme, host, layout, navigation, onOpenSettings, o
       theme={theme}
       activePanel={openPanel}
       activeChannel={openChannel}
+      integrations={addedChannels}
       backlogCount={backlog.length}
       runningCount={railRows.running.length}
       reviewCount={railRows.review.length + gatesApi.gates.length}
       onOpenPanel={togglePanel}
       onOpenChannel={(channel) => setOpenChannel(openChannel === channel ? null : channel)}
+      onOpenIntegrations={onOpenIntegrations}
     />
   );
 

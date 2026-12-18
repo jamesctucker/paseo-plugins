@@ -31,6 +31,7 @@ import { linkedAgentIds } from "../shared/lanes";
 import { createVault } from "./credentials";
 import { resolveCli, stopAgent } from "./stop";
 import { createReviewOutcome } from "./review";
+import { INTEGRATIONS, type IntegrationId } from "../shared/integrations";
 
 /**
  * RPC handlers. Each call re-reads the config document, so token edits in the
@@ -48,21 +49,38 @@ export function createHandlers(
   boardStore: AdapterStore<BoardValues>,
   vault = createVault(),
 ) {
+  async function integrationAdded(id: IntegrationId): Promise<boolean> {
+    const board = await boardStore.readConfig();
+    return board.selectedIntegrations.includes(id);
+  }
+
+  async function requireIntegration(id: IntegrationId): Promise<void> {
+    if (await integrationAdded(id)) return;
+    const name = INTEGRATIONS.find((integration) => integration.id === id)?.name ?? id;
+    throw new Error(`${name} is not added to Agent Board. Add ${name} from Integrations to use it.`);
+  }
+
   async function jira(): Promise<JiraAdapter> {
+    await requireIntegration("jira");
     const config = await jiraStore.readConfig();
     return createJiraAdapter({ ...config, token: vault.open("jira", config), defaultJql: DEFAULT_ASSIGNED_JQL });
   }
 
   async function github(): Promise<GitHubAdapter> {
+    await requireIntegration("github");
     return createGitHubAdapter({ token: vault.open("github", await githubStore.readConfig()) });
   }
 
   async function linear(): Promise<LinearAdapter> {
+    await requireIntegration("linear");
     return createLinearAdapter({ apiKey: vault.open("linear", await linearStore.readConfig()) });
   }
 
   const reviewOutcome = createReviewOutcome({
-    readGitHubToken: async () => vault.open("github", await githubStore.readConfig()),
+    readGitHubToken: async () => {
+      await requireIntegration("github");
+      return vault.open("github", await githubStore.readConfig());
+    },
   });
 
   return {
@@ -80,6 +98,7 @@ export function createHandlers(
       },
 
       async statuses({ keys }: RpcInput<typeof jiraStatusesRpc>) {
+        if (!(await integrationAdded("jira"))) return { statuses: {} };
         const config = await jiraStore.readConfig();
         if (!config.credential) return { statuses: {} };
         return { statuses: await createJiraAdapter({ ...config, token: vault.open("jira", config) }).statuses(keys) };
@@ -100,6 +119,7 @@ export function createHandlers(
       },
 
       async reviewGates(_input: RpcInput<typeof githubReviewGatesRpc>) {
+        if (!(await integrationAdded("github"))) return { reviewRequested: [], changesRequested: [] };
         const config = await githubStore.readConfig();
         if (!config.credential) return { reviewRequested: [], changesRequested: [] };
         return createGitHubAdapter({ token: vault.open("github", config) }).reviewGates();
@@ -136,12 +156,14 @@ export function createHandlers(
       },
 
       async statuses({ keys }: RpcInput<typeof linearStatusesRpc>) {
+        if (!(await integrationAdded("linear"))) return { statuses: {} };
         const config = await linearStore.readConfig();
         if (!config.credential) return { statuses: {} };
         return { statuses: await createLinearAdapter({ apiKey: vault.open("linear", config) }).statuses(keys) };
       },
 
       async chain({ key }: RpcInput<typeof linearChainRpc>) {
+        if (!(await integrationAdded("linear"))) return null;
         const config = await linearStore.readConfig();
         if (!config.credential) return null;
         return createLinearAdapter({ apiKey: vault.open("linear", config) }).chain(key);

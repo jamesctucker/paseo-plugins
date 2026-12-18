@@ -67,11 +67,11 @@ bullet journal; it never replaces the tracker or the plan.
   **Copy as markdown** pastes into the paper journal. Nothing is scheduled.
 - **Chains**: a Linear card's detail shows its whole chain — every issue in the project with
   state, in delegation order — so a stalled chain's resume point is one tap away.
-- **Utility rail**: labeled Backlog and Agents buttons sit above the official Jira, GitHub,
-  and Linear brand icons. Only one supporting panel opens at a time, docked on desktop and as
-  a drawer on compact screens. Each brand icon opens its sheet — assigned Jira issues, open
-  PRs assigned to, created by, or awaiting review from you, or your assigned Linear issues.
-  Items already on the board show as added instead of duplicating.
+- **Utility rail**: labeled Backlog and Agents buttons sit above the brand icons you explicitly
+  add through **Apps → Integrations**. Only one supporting panel opens at a time, docked on
+  desktop and as a drawer on compact screens. Each brand icon opens its sheet — assigned Jira
+  issues, open PRs assigned to, created by, or awaiting review from you, or your assigned
+  Linear issues. Items already on the board show as added instead of duplicating.
 - **Undo window**: archiving a card or closing out an issue shows an undo bar for about
   eight seconds — the action a toast can't carry.
 - **Issue notes**: each issue (or PR) carries a memo that survives archiving — archive the
@@ -86,9 +86,10 @@ bullet journal; it never replaces the tracker or the plan.
   its last available results as potentially stale. Each HTTP request times out after 10 seconds.
 - **Zero write-back**: tracker status is a read-only badge. The board never mutates a tracker.
 - **Attachment sources**: `Attach a Jira issue`, `Attach a GitHub PR`, and `Attach a Linear issue`
-  in the composer resolve through the same search adapters the board uses.
+  in the composer resolve through the same search adapters the board uses. The integration must
+  be added to Agent Board before its attachment search can read the tracker.
 
-Board data (cards, day stamps, card→agent links) persists in a daemon-side settings document, so
+Board data (cards, day stamps, card→agent links, selected integrations) persists in a daemon-side settings document, so
 it survives restarts and reloads. The Jira, GitHub, and Linear adapters (`search`/`list`/`get`)
 sit behind one plain adapter interface.
 
@@ -106,7 +107,13 @@ paseo plugin install /absolute/path/to/paseo-plugins/agent-board
 
 ## Setup
 
-Settings → Plugins → Agent Board:
+Open **Apps** on the board rail (or **Manage Agent Board integrations** in the Command Center)
+and choose **Add** for each service you want to use. Fresh boards start with none added; updating
+an existing board preserves its previous Jira, GitHub, and Linear channels. **Remove** hides the
+channel and stops its tracker reads without deleting credentials or existing cards. Add it again
+to resume.
+
+Then open Settings → Plugins → Agent Board (or **Set up** / **Configure** on an integration row):
 
 - **Site domain**: use `acme`, `acme.atlassian.net` or a pasted HTTPS URL. For a custom
   Jira host, set `AGENT_BOARD_JIRA_HOST` in the daemon environment to the exact hostname

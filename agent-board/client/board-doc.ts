@@ -7,6 +7,7 @@ import { localDay } from "../shared/day";
 import { carryForward, rollover, weekStart } from "../shared/week";
 import { declineKey } from "../shared/links";
 import type { AgentEntry } from "./agent-directory";
+import { setIntegrationSelected as selectIntegration, type IntegrationId } from "../shared/integrations";
 
 /**
  * One board-document reader shared by the board and card-detail screens. Keeps
@@ -40,6 +41,7 @@ export interface BoardDoc {
    */
   updateCards(transform: (cards: BoardCard[]) => BoardCard[]): Promise<string | null>;
   setFocusToday(value: boolean): Promise<string | null>;
+  setIntegrationSelected(id: IntegrationId, added: boolean): Promise<string | null>;
   /** Answer the weekly rollover; null when saved, the host's rejection reason otherwise. */
   answerRollover(choice: "monday" | "backlog" | "leave"): Promise<string | null>;
   /** Answer the daily carry-forward prompt for earlier days in this week. */
@@ -68,6 +70,7 @@ export function useBoardDoc(): BoardDoc {
     rolloverAnsweredWeek: "",
     carryAnsweredDay: "",
     focusToday: false,
+    selectedIntegrations: [],
     cardNotes: {},
     dismissedAttention: {},
     manualGates: {},
@@ -156,6 +159,15 @@ export function useBoardDoc(): BoardDoc {
 
   const setFocusToday = useCallback(
     async (value: boolean) => mutate((current) => ({ ...current, focusToday: value })),
+    [mutate],
+  );
+
+  const setIntegrationSelected = useCallback(
+    async (id: IntegrationId, added: boolean) =>
+      mutate((current) => ({
+        ...current,
+        selectedIntegrations: selectIntegration(current.selectedIntegrations, id, added),
+      })),
     [mutate],
   );
 
@@ -284,6 +296,7 @@ export function useBoardDoc(): BoardDoc {
     saveCards,
     updateCards,
     setFocusToday,
+    setIntegrationSelected,
     answerRollover,
     answerCarry,
     dismissAttention,

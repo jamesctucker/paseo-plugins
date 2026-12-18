@@ -1,37 +1,36 @@
 import { Pressable, Text, View } from "react-native";
-import type { PluginSvgIcon, PluginTheme } from "@getpaseo/plugin";
+import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { useCardDrag } from "./card-drag";
-import { GITHUB_SVG, JIRA_SVG, LINEAR_SVG } from "./brand-icons";
+import { INTEGRATION_ICONS } from "./brand-icons";
+import type { IntegrationDescriptor, IntegrationId } from "../shared/integrations";
 
 /** Persistent identity for supporting panels and tracker channels. */
 export type UtilityPanel = "backlog" | "agents";
-export type Channel = "jira" | "github" | "linear";
-
-const CHANNELS: { id: Channel; icon: PluginSvgIcon; label: string }[] = [
-  { id: "jira", icon: { svg: JIRA_SVG }, label: "Open Jira channel" },
-  { id: "github", icon: { svg: GITHUB_SVG }, label: "Open GitHub channel" },
-  { id: "linear", icon: { svg: LINEAR_SVG }, label: "Open Linear channel" },
-];
+export type Channel = IntegrationId;
 
 export function UtilityRail({
   theme,
   activePanel,
   activeChannel,
+  integrations,
   backlogCount,
   runningCount,
   reviewCount,
   onOpenPanel,
   onOpenChannel,
+  onOpenIntegrations,
 }: {
   theme: PluginTheme;
   activePanel: UtilityPanel | null;
   activeChannel: Channel | null;
+  integrations: IntegrationDescriptor[];
   backlogCount: number;
   runningCount: number;
   reviewCount: number;
   onOpenPanel(panel: UtilityPanel): void;
   onOpenChannel(channel: Channel): void;
+  onOpenIntegrations(): void;
 }) {
   const drag = useCardDrag();
   const agentCount = runningCount + reviewCount;
@@ -66,13 +65,13 @@ export function UtilityRail({
         onPress={() => onOpenPanel("agents")}
       />
       <View style={{ width: 24, height: 1, backgroundColor: theme.colors.border, marginVertical: 8 }} />
-      {CHANNELS.map((channel) => {
+      {integrations.map((channel) => {
         const isActive = activeChannel === channel.id;
         return (
           <Pressable
             key={channel.id}
             accessibilityRole="button"
-            accessibilityLabel={channel.label}
+            accessibilityLabel={`Open ${channel.name} channel`}
             accessibilityState={{ selected: isActive }}
             onPress={() => onOpenChannel(channel.id)}
             hitSlop={2}
@@ -85,10 +84,19 @@ export function UtilityRail({
               backgroundColor: isActive ? theme.colors.surface2 : pressed ? theme.colors.surface1 : "transparent",
             })}
           >
-            <Icon icon={channel.icon} size={18} color={isActive ? theme.colors.accent : theme.colors.foregroundMuted} />
+            <Icon icon={INTEGRATION_ICONS[channel.id]} size={18} color={isActive ? theme.colors.accent : theme.colors.foregroundMuted} />
           </Pressable>
         );
       })}
+      <UtilityButton
+        theme={theme}
+        label="Apps"
+        accessibilityLabel="Open Integrations"
+        icon="Blocks"
+        count={0}
+        active={false}
+        onPress={onOpenIntegrations}
+      />
     </View>
   );
 }

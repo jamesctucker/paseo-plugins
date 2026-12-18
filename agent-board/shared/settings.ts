@@ -1,6 +1,7 @@
 import { defineSettings } from "@getpaseo/plugin";
 import { z } from "zod";
 import { DEFAULT_SPAWN_SPEC, WORK_SPAWN_SPEC } from "./provider";
+import { INTEGRATIONS, IntegrationIdSchema } from "./integrations";
 
 /**
  * Board persistence lives in host-scoped settings documents: daemon-side JSON
@@ -59,7 +60,7 @@ export const BoardCardSchema = z.object({
 export const boardDoc = defineSettings({
   id: "board",
   scope: "host",
-  version: 13,
+  version: 14,
   schema: z.object({
     cards: z.array(BoardCardSchema).default([]),
     /** Monday of the week the rollover prompt was last answered, so it asks once a week. */
@@ -68,6 +69,8 @@ export const boardDoc = defineSettings({
     carryAnsweredDay: z.string().default(""),
     /** Today's focus hides the other days without changing their cards or navigation state. */
     focusToday: z.boolean().default(false),
+    /** Tracker sources deliberately added to this board; credentials do not imply membership. */
+    selectedIntegrations: z.array(IntegrationIdSchema).default([]),
     /**
      * Issue-keyed memos (see shared/notes.ts): the note belongs to the issue
      * or PR, not the ephemeral card, so it returns when the issue returns.
@@ -101,11 +104,15 @@ export const boardDoc = defineSettings({
   // v11 adds the run's acceptedAt, which rides the schema default, so there
   // is no backfill. v12 adds dependsOn, which also rides the schema default,
   // so there is no backfill. v13 adds focusToday, which rides the schema
-  // default, so there is no backfill. All but the v4 backfill ride schema defaults:
+  // default. v14 adds intentional integration selection; existing boards keep
+  // their three previously unconditional channels, while fresh boards start empty.
+  // All but the v4 backfill ride schema defaults:
   // every pre-v4 tracker card was a whole-issue task whose title is the issue's.
   migrate: (values, fromVersion) => {
-    if (fromVersion >= 9) return values;
+    if (fromVersion >= 14) return values;
     const stored = { ...((values ?? {}) as Record<string, unknown>) };
+    stored.selectedIntegrations = INTEGRATIONS.map(({ id }) => id);
+    if (fromVersion >= 9) return stored;
     delete stored.migrationAnsweredDay;
     if (fromVersion >= 6) return stored;
     if (fromVersion >= 4) return { ...stored, manualGates: {}, clearedDoneNags: {} };

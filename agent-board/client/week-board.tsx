@@ -887,10 +887,12 @@ export function ColumnHeading({
 /** The first-run state: the board is empty, so teach the ritual instead of drawing eight empty columns. */
 export function EmptyBoard({
   theme,
+  channelName,
   onAddFromChannel,
   onNewPrompt,
 }: {
   theme: PluginTheme;
+  channelName: string | null;
   onAddFromChannel(): void;
   onNewPrompt(): void;
 }) {
@@ -904,11 +906,13 @@ export function EmptyBoard({
       <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 8, paddingTop: 4 }}>
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="Add from a tracker"
+          accessibilityLabel={channelName ? `Add from ${channelName}` : "Choose integrations"}
           onPress={onAddFromChannel}
           style={{ backgroundColor: theme.colors.accent, borderRadius: 8, paddingHorizontal: 12, paddingVertical: 6 }}
         >
-          <Text style={{ color: theme.colors.accentForeground, fontSize: 12, fontWeight: "600" }}>Add from Jira</Text>
+          <Text style={{ color: theme.colors.accentForeground, fontSize: 12, fontWeight: "600" }}>
+            {channelName ? `Add from ${channelName}` : "Choose integrations"}
+          </Text>
         </Pressable>
         <Pressable
           accessibilityRole="button"
