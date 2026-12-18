@@ -4,6 +4,7 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import type { BoardCard } from "../shared/settings";
 import type { PrSignal } from "../shared/pr-signal";
+import { CardGrip, useCardDrag } from "./card-drag";
 import { useElapsed } from "./clock";
 import { Chip, PulseDot, SourceTag, agentLabel, monoFont, sourceGlyph, statusColor, useReduceMotion } from "./ui";
 import { laneOf } from "../shared/lanes";
@@ -13,7 +14,7 @@ import type { AgentEntry } from "./agent-directory";
  * A card on the board: one meta line (source glyph and tag, mono key,
  * tracker badge, live chip, chevron) over a full-width title. The key always
  * truncates to a single line, so titles align down the list regardless of
- * identifier length. Long-press (or the hover grip on desktop) enters the
+ * identifier length. Drag the grip to move directly. Long-press or tap the grip for the
  * tap-to-place reorder flow; the chevron always means detail and the live
  * chip is the agent shortcut.
  *
@@ -33,7 +34,6 @@ export interface CardRowProps {
   runStartedAt: number | null;
   /** Picked up for a move, or selected: the card reads as in-hand. */
   active: boolean;
-  compact: boolean;
   /** Week-grid anatomy: narrower, wrapping meta line, chips under the title. */
   dense?: boolean;
   /** Rendered under a group header: the header carries the key and status. */
@@ -63,7 +63,6 @@ export function CardRow({
   agent,
   runStartedAt,
   active,
-  compact,
   dense = false,
   grouped,
   showSelect = false,
@@ -80,11 +79,7 @@ export function CardRow({
   blocked = false,
   handoff = false,
 }: CardRowProps) {
-  const [hovered, setHovered] = useState(false);
-  // RN-web ends the card's hover when the pointer enters a nested pressable
-  // (its hover "contain" lock), which would unmount the grip the moment the
-  // pointer reached it. The grip's own hover keeps it alive across that handoff.
-  const [gripHover, setGripHover] = useState(false);
+  const drag = useCardDrag();
   const [linking, setLinking] = useState(false);
   // A card born seconds ago lands with a short rise instead of teleporting in.
   // createdAt, not a mount flag: reorders and relayouts never replay it.
@@ -193,10 +188,9 @@ export function CardRow({
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={hasNote ? `${card.title}, has note` : card.title}
-        onPress={onPress}
+        ref={drag.register({ kind: "row", card })}
+        onPress={() => { if (!drag.consumed()) onPress(); }}
         onLongPress={onLongPress}
-        onHoverIn={() => setHovered(true)}
-        onHoverOut={() => setHovered(false)}
         style={({ pressed }) => [
           styles.card,
           { opacity: pressed ? 0.8 : 1, transform: [{ translateY: pressed ? 1 : 0 }] },
@@ -214,18 +208,7 @@ export function CardRow({
               <Icon name={selected ? "Check" : "Circle"} size={13} color={selected ? theme.colors.accent : theme.colors.foregroundMuted} />
             </Pressable>
           ) : null}
-          {!compact && onLongPress && (hovered || active || gripHover) ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Reorder card"
-              onPress={onLongPress}
-              onHoverIn={() => setGripHover(true)}
-              onHoverOut={() => setGripHover(false)}
-              hitSlop={4}
-            >
-              <Icon name="GripVertical" size={12} color={theme.colors.foregroundMuted} />
-            </Pressable>
-          ) : null}
+          {onLongPress ? <CardGrip theme={theme} card={card} onPress={onLongPress} /> : null}
           <Icon name={sourceGlyph(card.source)} size={14} color={theme.colors.foregroundMuted} />
           <SourceTag theme={theme} source={card.source} />
           {/* The rote/creative doctrine lives on the card; unrouted is shown

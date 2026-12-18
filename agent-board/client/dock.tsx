@@ -1,6 +1,7 @@
 import { Pressable, Text, View } from "react-native";
 import type { PluginSvgIcon, PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
+import { useCardDrag } from "./card-drag";
 import { GITHUB_SVG, JIRA_SVG, LINEAR_SVG } from "./brand-icons";
 
 /** Persistent identity for supporting panels and tracker channels. */
@@ -32,6 +33,7 @@ export function UtilityRail({
   onOpenPanel(panel: UtilityPanel): void;
   onOpenChannel(channel: Channel): void;
 }) {
+  const drag = useCardDrag();
   const agentCount = runningCount + reviewCount;
   return (
     <View
@@ -46,6 +48,7 @@ export function UtilityRail({
     >
       <UtilityButton
         theme={theme}
+        dropRef={drag.register({ kind: "shortcut", day: null })}
         label="Backlog"
         accessibilityLabel={`${activePanel === "backlog" ? "Close" : "Open"} Backlog panel${backlogCount > 0 ? `, ${backlogCount} parked` : ""}`}
         icon="Inbox"
@@ -91,6 +94,7 @@ export function UtilityRail({
 }
 
 function UtilityButton({
+  dropRef,
   theme,
   label,
   accessibilityLabel,
@@ -102,6 +106,7 @@ function UtilityButton({
   theme: PluginTheme;
   label: string;
   accessibilityLabel: string;
+  dropRef?: (node: View | null) => void;
   icon: string;
   count: number;
   active: boolean;
@@ -110,6 +115,7 @@ function UtilityButton({
   const color = active ? theme.colors.accent : theme.colors.foregroundMuted;
   return (
     <Pressable
+      ref={dropRef}
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel}
       accessibilityState={{ selected: active }}

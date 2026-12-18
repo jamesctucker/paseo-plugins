@@ -5,6 +5,7 @@ import { Icon } from "@getpaseo/plugin/client/ui";
 import type { BoardCard } from "../shared/settings";
 import { columnCards, dayGridLayout, dayLabel, doneOn, focusedDayOffset, formatWeekRange, weekDays, weekStart } from "../shared/week";
 import { buildGroups, showHeader, type CardGroup } from "../shared/groups";
+import { DragScrollView, useCardDrag } from "./card-drag";
 import { Chip, monoFont, useReduceMotion } from "./ui";
 
 /**
@@ -385,6 +386,7 @@ export function DayStrip({
         {weekDays(week).map((day, index) => (
           <StripChip
             key={day}
+            day={day}
             theme={theme}
             label={day === today ? "Today" : WEEKDAYS[index]}
             aside={day.slice(8)}
@@ -399,6 +401,7 @@ export function DayStrip({
 }
 
 function StripChip({
+  day,
   theme,
   label,
   aside,
@@ -408,16 +411,19 @@ function StripChip({
 }: {
   theme: PluginTheme;
   label: string;
+  day: string;
   /** A second quiet token: the date for a day, the parked count for the backlog. */
   aside: string | null;
   isSelected: boolean;
   isToday?: boolean;
   onPress(): void;
 }) {
+  const drag = useCardDrag();
   const textColor = isSelected ? theme.colors.accentForeground : isToday ? theme.colors.foreground : theme.colors.foregroundMuted;
   return (
     <Pressable
       accessibilityRole="button"
+      ref={drag.register({ kind: "shortcut", day })}
       accessibilityState={{ selected: isSelected }}
       accessibilityLabel={aside ? `${label} ${aside}` : label}
       onPress={onPress}
@@ -476,11 +482,13 @@ export function ColumnBody({
   const [hovered, setHovered] = useState(false);
   const [showAllDone, setShowAllDone] = useState(false);
   const groups = useMemo(() => buildGroups(live), [live]);
+  const drag = useCardDrag();
   const foot = showAllDone ? done : done.slice(0, DONE_PREVIEW);
   const hidden = done.length - foot.length;
 
   return (
     <Pressable
+      ref={drag.register({ kind: "column", day })}
       // Deliberately not role="button": cards inside are buttons, and a
       // button cannot wrap one. Rows already name the column for keyboard
       // and screen-reader users; this surface catches the empty space.
@@ -495,7 +503,7 @@ export function ColumnBody({
       // aria-disabled on this wrapper and every card inside would read as
       // disabled to screen readers. The guard keeps the no-op tap instead.
       onPress={() => {
-        if (droppable) onDrop(day);
+        if (droppable && !drag.consumed()) onDrop(day);
       }}
       onHoverIn={() => setHovered(true)}
       onHoverOut={() => setHovered(false)}
@@ -691,7 +699,7 @@ export function WeekGrid({
     return (
       <View style={{ flex: 1 }}>
         <DayHeader theme={theme} day={today} weekday="" isToday width={available} done={done.length} />
-        <ScrollView style={{ flex: 1 }} contentContainerStyle={{ flexGrow: 1 }}>
+        <DragScrollView axis="grid" style={{ flex: 1 }} contentContainerStyle={{ flexGrow: 1 }}>
           <ColumnBody
             theme={theme}
             day={today}
@@ -705,15 +713,15 @@ export function WeekGrid({
             onOpenCard={onOpenCard}
             onDrop={(day) => onDrop({ day, rowIndex: null })}
           />
-        </ScrollView>
+        </DragScrollView>
       </View>
     );
   }
 
   return (
-    <ScrollView
-      ref={scroller}
-      horizontal
+    <DragScrollView
+      scroller={scroller}
+      axis="days"
       style={{ flex: 1 }}
       contentContainerStyle={{ flexDirection: "row", paddingRight: (layout.visibleDays - 1) * layout.dayWidth }}
       onMomentumScrollEnd={(event) => {
@@ -735,8 +743,8 @@ export function WeekGrid({
             />
           ))}
         </View>
-        <ScrollView style={{ flex: 1 }} contentContainerStyle={{ flexGrow: 1 }}>
-          <View style={{ flexDirection: "row", alignItems: "stretch" }}>
+        <DragScrollView axis="grid" style={{ flex: 1 }} contentContainerStyle={{ flexGrow: 1 }}>
+          <View style={{ flexGrow: 1, flexDirection: "row", alignItems: "stretch" }}>
             {days.map((day) => (
               <Column
                 key={day}
@@ -755,9 +763,9 @@ export function WeekGrid({
               />
             ))}
           </View>
-        </ScrollView>
+        </DragScrollView>
       </View>
-    </ScrollView>
+    </DragScrollView>
   );
 }
 

@@ -45,7 +45,7 @@ The host supplies the theme (14 tokens); the plugin colors everything from `them
 
 ## States
 
-- Hover: card shows reorder grip (desktop), drop zone border turns accent.
+- The persistent grip starts a drag or picks up a card on tap. A floating title follows the pointer. An accent line marks the insertion point and an outline highlights a day chip or Backlog button.
 - Selected: accent border + select circle filled.
 - Done: struck-through, muted, in the day's foot.
 - Empty: EmptyBoard replaces the grid; a cleared day shows a quiet note.

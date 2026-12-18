@@ -1,9 +1,10 @@
 import type { ReactNode } from "react";
-import { Pressable, ScrollView, Text, View } from "react-native";
+import { Pressable, Text, View } from "react-native";
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import type { BoardCard } from "../shared/settings";
 import type { CardGroup } from "../shared/groups";
+import { DragScrollView, useCardDrag } from "./card-drag";
 import { ColumnBody, type RenderCardOptions } from "./week-board";
 
 /** The supporting workspace opened from the utility rail, never a third board column. */
@@ -65,18 +66,20 @@ export function BacklogPanel({
   onDrop(): void;
   onClose(): void;
 }) {
+  const drag = useCardDrag();
   return (
     <SidePanel theme={theme} title="Backlog" subtitle={cards.length > 0 ? `${cards.length} parked` : undefined} onClose={onClose}>
-      {cards.length === 0 ? (
-        <View style={{ alignItems: "center", paddingHorizontal: 24, paddingVertical: 36, gap: 8 }}>
-          <Icon name="Inbox" size={22} color={theme.colors.foregroundMuted} />
-          <Text style={{ color: theme.colors.foreground, fontSize: 13, fontWeight: "600" }}>Nothing parked</Text>
-          <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12, textAlign: "center" }}>
-            Quick-add captures land here until you give them a day.
-          </Text>
-        </View>
-      ) : (
-        <ScrollView style={{ flex: 1 }} contentContainerStyle={{ flexGrow: 1, paddingBottom: 8 }}>
+      <DragScrollView axis="panel" style={{ flex: 1 }} contentContainerStyle={{ flexGrow: 1, paddingBottom: 8 }}>
+        {cards.length === 0 ? (
+          <View ref={drag.register({ kind: "column", day: null })} collapsable={false}
+            style={{ flex: 1, alignItems: "center", paddingHorizontal: 24, paddingVertical: 36, gap: 8 }}>
+            <Icon name="Inbox" size={22} color={theme.colors.foregroundMuted} />
+            <Text style={{ color: theme.colors.foreground, fontSize: 13, fontWeight: "600" }}>Nothing parked</Text>
+            <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12, textAlign: "center" }}>
+              Quick-add captures land here until you give them a day.
+            </Text>
+          </View>
+        ) : (
           <ColumnBody
             theme={theme}
             day={null}
@@ -90,8 +93,8 @@ export function BacklogPanel({
             onOpenCard={onOpenCard}
             onDrop={onDrop}
           />
-        </ScrollView>
-      )}
+        )}
+      </DragScrollView>
     </SidePanel>
   );
 }

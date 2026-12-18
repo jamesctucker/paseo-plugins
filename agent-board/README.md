@@ -12,8 +12,13 @@ bullet journal; it never replaces the tracker or the plan.
 - **Backlog**: quick-add lands in the Backlog, so a thought can be captured without deciding
   when it happens. Open it from the labeled rail button; its quiet count is wayfinding, not a
   nag. Channel-sheet picks still go straight to the current day.
-- **Moving cards**: pick a card up (long-press, or the hover grip on desktop) and tap a day to
-  place it; sibling tasks land with their issue. A bar with **Next day** / **Next week** /
+- **Drag the grip** beside a card's source to reorder it or move it to another day or Backlog.
+  The line shows where it will land. Hold near the edge to scroll, or drop on the Backlog
+  button or a compact day chip. Release outside a target or press Escape to cancel.
+  Within a day, drag among siblings to reorder tasks, or past another issue to move the group.
+  Between days, only the dragged task moves and joins its siblings at the destination.
+- **Other ways to move** include long-pressing a card or tapping its grip, then tapping a day or
+  row. A bar with **Next day** / **Next week** /
   **Backlog** buttons slides what is in hand, multi-select moves a set at once, and desktop
   arrow keys slide a day (the view follows across the week boundary), walk rows, and Escape
   puts the card down.

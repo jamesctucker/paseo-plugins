@@ -6,6 +6,8 @@ import { useRpc } from "@getpaseo/plugin/client";
 import { Icon, useToast } from "@getpaseo/plugin/client/ui";
 import { boardCapabilitiesRpc, boardStopRpc, githubGetRpc, issueSearchRpc, linearSearchRpc } from "../shared/contracts";
 import { newCardId, type BoardCard } from "../shared/settings";
+import { DragSurface, DragScrollView } from "./card-drag";
+import { applyDrop, type CardDrop } from "../shared/drop";
 import { useToday } from "./clock";
 import { addDays, beforeThisWeek, columnCards, dayLabel, doneOn, earlierThisWeek, liveInWeek, moveCardsToDay, nudgeCards, nudgedDay, weekDays, weekStart } from "../shared/week";
 import { parseQuickAdd } from "../shared/tracker";
@@ -51,7 +53,7 @@ import {
  * week into seven narrow columns.
  *
  * Quick-add captures into the Backlog. Putting a card on a day works by
- * tap-to-place, MoveBar slides, arrow keys, or multi-select. Nothing moves
+ * dragging the grip, tap-to-place, MoveBar slides, arrow keys, or multi-select. Nothing moves
  * between days on its own: unfinished work waits for a weekly rollover or
  * daily carry answer. Cards render from cache while the host is unreachable.
  */
@@ -410,6 +412,12 @@ export function BoardScreen({ theme, host, layout, navigation, onOpenSettings, o
 
   // ---- Placement ----------------------------------------------------------
 
+  function dropCard(drop: CardDrop) {
+    setReorderId(null);
+    endSelection();
+    void saveOrExplain((current) => applyDrop(current, drop));
+  }
+
   /** Pick a card up. A move and a selection are different hands, so one replaces the other. */
   function arm(cardId: string) {
     setSelected(new Set());
@@ -631,7 +639,6 @@ export function BoardScreen({ theme, host, layout, navigation, onOpenSettings, o
         showSelect={selectMode || card.day === null}
         onToggleSelect={() => toggleSelect(card.id)}
         dense={dense}
-        compact={layout.compact}
         grouped={grouped}
         onPress={() => {
           if (reorderId) placeAt(card.day, rowsByColumn.get(card.day)?.indexOf(card) ?? null);
@@ -871,9 +878,9 @@ export function BoardScreen({ theme, host, layout, navigation, onOpenSettings, o
     const shownLive = focusToday ? columnCards(cards, today) : (byDay.get(shownDay) ?? []);
     const shownDone = focusToday ? doneOn(cards, today) : (doneByDay.get(shownDay) ?? []);
     return (
-      <View style={{ flex: 1, backgroundColor: theme.colors.surface0, flexDirection: "row" }}>
+      <DragSurface theme={theme} onDrop={dropCard}>
         <View style={{ flex: 1, minWidth: 0 }}>
-          <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: 8 }}>
+          <DragScrollView axis="grid" style={{ flex: 1 }} contentContainerStyle={{ flexGrow: 1, paddingBottom: 8 }}>
             {toolbar}
             {notices}
             {firstRun ? (
@@ -902,18 +909,18 @@ export function BoardScreen({ theme, host, layout, navigation, onOpenSettings, o
                 />
               </>
             )}
-          </ScrollView>
+          </DragScrollView>
           {quickAddField}
         </View>
         {supportingPanel}
         {utilityRail}
         {sheets}
-      </View>
+      </DragSurface>
     );
   }
 
   return (
-    <View style={{ flex: 1, backgroundColor: theme.colors.surface0, flexDirection: "row" }}>
+    <DragSurface theme={theme} onDrop={dropCard}>
       {/* minWidth: 0 so a narrow window shrinks this column instead of its
           children overflowing into the rail. */}
       <View style={{ flex: 1, minWidth: 0 }} onLayout={(event) => setBoardWidth(event.nativeEvent.layout.width)}>
@@ -945,6 +952,6 @@ export function BoardScreen({ theme, host, layout, navigation, onOpenSettings, o
       {supportingPanel}
       {utilityRail}
       {sheets}
-    </View>
+    </DragSurface>
   );
 }
