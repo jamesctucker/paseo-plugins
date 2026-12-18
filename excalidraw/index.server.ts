@@ -1,6 +1,6 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { pathToFileURL } from "node:url";
-import { library, newBoard, updates, preview, check, decide, search } from "./shared/contracts";
+import { catalog, library, newBoard, updates, preview, check, decide, search } from "./shared/contracts";
 import { prefix } from "./shared/diagram";
 import { create, list, workspace, workspaces } from "./server/boards";
 import { Proposals } from "./server/proposals";
@@ -12,6 +12,17 @@ export default function contribute(server: PluginServerContext) {
     boards: await list(await workspace(ctx, workspaceId)),
     proposals: store.list(workspaceId),
   }));
+  server.handle(catalog, async (_, ctx) => {
+    const entries = await workspaces(ctx);
+    return Promise.all(
+      entries.map(async ({ id, title, name, root }) => {
+        // An offline or unsafe workspace must not hide the rest of the host.
+        const boards = await list(root).catch(() => null);
+        const proposals = store.list(id).filter((p) => p.status === "pending");
+        return { workspaceId: id, title, name, boards: boards ?? [], proposals, unavailable: !boards };
+      }),
+    );
+  });
   server.handle(newBoard, async ({ workspaceId, name }, ctx) => {
     const result = await create(await workspace(ctx, workspaceId), name);
     store.notify(workspaceId);
@@ -19,7 +30,7 @@ export default function contribute(server: PluginServerContext) {
   });
   server.handle(updates, ({ workspaceId }, { push }) =>
     store.subscribe((id) => {
-      if (id === workspaceId) void push({}).catch(() => {});
+      if (workspaceId === undefined || id === workspaceId) void push({}).catch(() => {});
     }),
   );
   server.handle(preview, (input) => store.preview(input));

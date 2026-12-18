@@ -2,6 +2,7 @@ import type { PluginClientContext } from "@getpaseo/plugin/client";
 import { z } from "zod";
 import { DiagramPanel } from "./client/diagram-panel";
 import { Library } from "./client/library";
+import { DiagramsItem, DiagramsScreen } from "./client/sidebar";
 import { Review } from "./client/proposal-review";
 import { attachments } from "./shared/contracts";
 
@@ -23,6 +24,8 @@ export default function contribute(client: PluginClientContext) {
       Component: Library,
     }),
     client.addScreen({ id: "review", title: "Review diagram", Component: Review }),
+    client.addScreen({ id: "library", title: "Diagrams", Component: DiagramsScreen }),
+    client.addSidebarHeaderItem({ id: "diagrams", title: "Diagrams", Component: DiagramsItem }),
     client.addAttachmentSource(attachments),
     ...["open", "create"].map((mode) =>
       client.addCommandCenterItem({

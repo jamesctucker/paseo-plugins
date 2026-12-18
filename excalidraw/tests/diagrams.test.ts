@@ -10,6 +10,7 @@ import type { AgentToolContext, PluginServerContext } from "@getpaseo/plugin/ser
 import type { PluginFilePanelProps } from "@getpaseo/plugin/client";
 import contribute from "../index.server";
 import { tools } from "../server/agent-tools";
+import { catalog } from "../shared/contracts";
 
 let root: string;
 const ref = { workspaceId: "ws", path: "docs/diagrams/test.excalidraw" };
@@ -202,11 +203,15 @@ it("wires registration, RPCs, subscriptions, interactive capabilities and cleanu
   const rpc = Object.fromEntries(handle.mock.calls.map(([def, handler]) => [def.name, handler]));
   const push = vi.fn().mockResolvedValue(undefined);
   const off = rpc["diagrams.updates"](ref, { push });
+  const all = vi.fn().mockResolvedValue(undefined);
+  const stopAll = rpc["diagrams.updates"]({}, { push: all });
   const ctx = context();
   await rpc["diagrams.create"]({ ...ref, name: "one" }, ctx);
   off();
   await rpc["diagrams.create"]({ ...ref, name: "two" }, ctx);
   expect(push).toHaveBeenCalledOnce();
+  expect(all).toHaveBeenCalledTimes(2);
+  stopAll();
   const { items } = await rpc["diagrams.search"]({ query: "one" }, ctx);
   expect(items).toHaveLength(1);
   expect(items[0].text).toContain("docs/diagrams/one.excalidraw");
@@ -312,12 +317,34 @@ it("round trips an attached board through tools, review RPCs and queued regenera
     ctx,
   );
   const key = { workspaceId: ref.workspaceId, id: proposal.structuredContent.id };
+  const entries = catalog.output.parse(await rpc["diagrams.catalog"]({}, ctx));
+  expect(entries[0].boards).toEqual([created]);
+  expect(entries[0].proposals).toMatchObject([{ ...key, status: "pending", summary: "API and DB" }]);
   const preview = await rpc["diagrams.preview"](key, ctx);
   expect(preview.changes).toHaveLength(5);
   expect(preview.before).toBe(await readFile(created.absolute, "utf8"));
   await writeFile(created.absolute, preview.before + " ");
   expect((await rpc["diagrams.check"](key, ctx)).stale).toBe(true);
   await rpc["diagrams.decide"]({ ...key, action: "regenerate" }, ctx);
+  expect((await rpc["diagrams.catalog"]({}, ctx))[0].proposals).toEqual([]);
   expect(refAgent).toHaveBeenCalledWith("agent");
   expect(send).toHaveBeenCalledWith(expect.stringContaining(ref.path), { activeTurnBehavior: "queue" });
+});
+
+it("keeps empty workspaces available for creation when another directory is unsafe", async () => {
+  const handle = vi.fn();
+  contribute({ handle, addHook: vi.fn() } as unknown as PluginServerContext);
+  const rpc = Object.fromEntries(handle.mock.calls.map(([def, handler]) => [def.name, handler]));
+  const other = path.join(root, "other");
+  await mkdir(other);
+  await symlink(root, path.join(other, "docs"));
+  const entries = [
+    { id: "ok", projectDisplayName: "App", title: "Release", workspaceDirectory: root },
+    { id: "blocked", projectDisplayName: "App", title: "Old", workspaceDirectory: other },
+  ];
+  const ctx = { paseo: { workspaces: { list: async () => ({ entries }) } } };
+  expect(catalog.output.parse(await rpc["diagrams.catalog"]({}, ctx))).toMatchObject([
+    { workspaceId: "ok", title: "Release", unavailable: false, boards: [] },
+    { workspaceId: "blocked", unavailable: true, boards: [] },
+  ]);
 });

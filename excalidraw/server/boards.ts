@@ -8,7 +8,16 @@ export async function workspaces({ paseo }: PluginHandlerContext) {
   const { entries } = await paseo.workspaces.list({});
   return entries.flatMap((w) => {
     const root = w.workspaceDirectory ?? w.projectRootPath;
-    return root ? [{ id: w.id, name: w.projectDisplayName + " · " + path.basename(root), root }] : [];
+    return root
+      ? [
+          {
+            id: w.id,
+            title: w.title ?? w.name ?? null,
+            name: w.projectDisplayName + " · " + path.basename(root),
+            root,
+          },
+        ]
+      : [];
   });
 }
 export async function workspace(ctx: PluginHandlerContext, id: string) {

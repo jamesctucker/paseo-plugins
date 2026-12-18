@@ -10,10 +10,23 @@ const summary = key.extend({
   status: z.enum(["pending", "applied"]),
   createdAt: z.string(),
 });
+const contents = z.object({ boards: board.array(), proposals: summary.array() });
 export const library = defineRpc({
   name: "diagrams.list",
   input: workspace,
-  output: z.object({ boards: board.array(), proposals: summary.array() }),
+  output: contents,
+});
+export const catalog = defineRpc({
+  name: "diagrams.catalog",
+  input: z.object({}),
+  output: contents
+    .extend({
+      workspaceId: z.string(),
+      name: z.string(),
+      title: z.string().nullable(),
+      unavailable: z.boolean(),
+    })
+    .array(),
 });
 export const newBoard = defineRpc({
   name: "diagrams.create",
@@ -22,7 +35,7 @@ export const newBoard = defineRpc({
 });
 export const updates = defineSubscription({
   name: "diagrams.updates",
-  input: workspace,
+  input: workspace.partial(),
   event: z.object({}),
 });
 export const preview = defineRpc({

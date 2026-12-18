@@ -4,7 +4,7 @@ Draw and review architecture diagrams in a Paseo workspace. Boards are ordinary 
 
 ## Working with a diagram
 
-Choose **New diagram** or **Open diagram** in the Command Center. The editor saves changes automatically. If another process changes the file while you have unsaved work, choose whether to reload the disk copy or overwrite it.
+Choose **Diagrams** in the left sidebar to search open workspaces for boards and pending proposals. Select **New diagram** and pick a workspace to start a board. You can also use **New diagram** or **Open diagram** in the Command Center. The editor saves changes automatically. If another process changes the file while you have unsaved work, choose whether to reload the disk copy or overwrite it.
 
 Use **Attach Excalidraw diagram** in the composer. Ask an agent to review a design or propose the first draft of a blank board. Open the notification or the Diagrams panel. Toggle between the original and proposed canvases, then accept or reject the entire change. A stale proposal can be discarded or sent back to its original agent for regeneration. Undo works while the accepted file remains unchanged.
 

@@ -1,3 +1,4 @@
+import type { RpcOutput } from "@getpaseo/plugin";
 import {
   useRpc,
   useSubscription,
@@ -40,10 +41,7 @@ export function Library({
       open(board.absolute);
     },
   });
-  const c = theme.colors;
-  const title = { fontSize: theme.fontSize?.lg ?? 17, fontWeight: "600" as const, color: c.foreground };
-  const body = { fontSize: theme.fontSize?.base ?? 14, color: c.foreground };
-  const row = { padding: 14, gap: 4, backgroundColor: c.surface1, borderRadius: 8 };
+  const { c, title, body, row } = libraryStyles(theme);
   return (
     <ScrollView
       style={{ flex: 1, backgroundColor: c.surface0 }}
@@ -86,12 +84,45 @@ export function Library({
       {query.error && <Notice theme={theme} text={query.error.message} />}
       {subscription.status === "error" && <Notice theme={theme} text={subscription.error.message} />}
       {query.isPending && <Notice theme={theme} text="Loading diagrams…" />}
-      {!!query.data?.proposals.length && <Text style={title}>Review</Text>}
-      {query.data?.proposals.map((p) => (
+      {query.data && <LibraryRows theme={theme} data={query.data} openScreen={openScreen} open={open} />}
+      <Notice
+        theme={theme}
+        text="Attach an Excalidraw diagram in the composer to request changes. Proposals and undo history expire when the plugin reloads or the daemon restarts."
+      />
+    </ScrollView>
+  );
+}
+
+function libraryStyles(theme: PluginWorkspacePanelProps["theme"]) {
+  const c = theme.colors;
+  const title = { fontSize: theme.fontSize?.lg ?? 17, fontWeight: "600" as const, color: c.foreground };
+  const body = { fontSize: theme.fontSize?.base ?? 14, color: c.foreground };
+  const row = { padding: 14, gap: 4, backgroundColor: c.surface1, borderRadius: 8 };
+  return { c, title, body, row };
+}
+
+export function LibraryRows({
+  theme,
+  data,
+  openScreen,
+  open,
+  grouped,
+}: Pick<PluginWorkspacePanelProps, "theme" | "openScreen"> & {
+  data: RpcOutput<typeof library>;
+  open: (path: string) => void;
+  grouped?: boolean;
+}) {
+  const { c, title, body, row } = libraryStyles(theme);
+  return (
+    <>
+      {!grouped && !!data.proposals.length && <Text style={title}>Review</Text>}
+      {data.proposals.map((p) => (
         <Pressable
           key={p.id}
           style={row}
-          onPress={() => openScreen({ screenId: "review", params: { workspaceId, id: p.id } })}
+          onPress={() =>
+            openScreen({ screenId: "review", params: { workspaceId: p.workspaceId, id: p.id } })
+          }
         >
           <Text style={{ ...body, color: c.foregroundMuted }}>
             {p.status === "pending" ? "Pending" : "Applied"} · {p.path.slice(prefix.length)}
@@ -99,19 +130,15 @@ export function Library({
           <Text style={body}>{p.summary}</Text>
         </Pressable>
       ))}
-      <Text style={title}>{prefix}</Text>
-      {query.data?.boards.length === 0 && (
+      {!grouped && <Text style={title}>{prefix}</Text>}
+      {!grouped && data.boards.length === 0 && (
         <Notice theme={theme} text="Create a blank diagram to start drawing or attach it to an agent." />
       )}
-      {query.data?.boards.map((b) => (
+      {data.boards.map((b) => (
         <Pressable key={b.path} style={row} onPress={() => open(b.absolute)}>
           <Text style={body}>{b.path.slice(prefix.length)}</Text>
         </Pressable>
       ))}
-      <Notice
-        theme={theme}
-        text="Attach an Excalidraw diagram in the composer to request changes. Proposals and undo history expire when the plugin reloads or the daemon restarts."
-      />
-    </ScrollView>
+    </>
   );
 }
