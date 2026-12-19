@@ -2,7 +2,7 @@
 
 The host supplies the theme (14 tokens); the plugin colors everything from `theme.colors`. No hardcoded hex in UI code.
 
-## Color Tokens
+## Colors
 
 - `surface0`: page background.
 - `surface1`: card background, raised surfaces.

@@ -8,9 +8,9 @@ One person (James) who runs agents on his own work. He plans the week by moving 
 
 A full-week execution board: three readable day columns in a typical window, four on wide screens, with the rest of Monday through Sunday available by horizontal navigation. Backlog and Running/Review agents share an optional panel opened from the desktop rail or the bottom dock on compact screens. It complements a paper bullet journal (paper keeps the daily spread and reflection) and never replaces the tracker. Capture-first: quick-add defaults to Backlog. Today is an explicit scheduling choice. No automatic carry: a Monday rollover handles older weeks, and a once-daily prompt offers to move unfinished cards from earlier this week to today.
 
-## Register
+## Platform
 
-Product (app UI, dashboard, tool: design serves the product).
+adaptive
 
 ## Strategic Principles
 
