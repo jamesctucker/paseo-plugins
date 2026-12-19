@@ -16,14 +16,14 @@
     "test": "vitest run"
   },
   "devDependencies": {
-    "@getpaseo/plugin": "0.15.0",
+    "@getpaseo/plugin": "0.22.1",
     "@tanstack/react-query": "^5.90.11",
     "@types/react": "~19.2.0",
     "react": "19.1.0",
     "react-native": "0.81.5",
     "typescript": "^5.9.3",
     "vitest": "^3.2.4",
-    "zod": "^4.4.3"
+    "zod": "4.6.7"
   },
   "description": "A full-week execution board with readable day columns and a utility panel for backlog and live agents.",
   "license": "MIT"

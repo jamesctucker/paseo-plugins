@@ -7,11 +7,10 @@ import { reviewOutcomeRpc } from "../shared/contracts";
 import { formatRelative } from "../shared/day";
 import { handoffSources } from "../shared/depends";
 import { cardKey } from "../shared/groups";
-import { isAccepted, visibleLane } from "../shared/lanes";
 import type { HandoffPromptSource } from "../shared/prompt";
 import type { BoardCard, CardRun } from "../shared/settings";
-import { recordAccept, type ArchiveUndo } from "../shared/undo";
-import { useAgentDirectory, useTicker, type AgentEntry } from "./agent-directory";
+import type { ArchiveUndo } from "../shared/undo";
+import { directoryFor, useAgentDirectory, useTicker, type AgentEntry } from "./agent-directory";
 import { useBoardDoc, type BoardDoc } from "./board-doc";
 import {
   provideOutcomeFetch,
@@ -21,6 +20,8 @@ import {
   type ReviewOutcome,
 } from "./review-outcomes";
 import {
+  acceptanceBlock,
+  acceptReview,
   continuePrefill,
   handoffOffer,
   nextSelection,
@@ -69,10 +70,10 @@ function reasonText(cause: unknown): string {
   return cause instanceof Error ? cause.message : String(cause);
 }
 
-export function ReviewScreen({ theme, layout, navigation, onOpenBoard }: ReviewScreenProps) {
+export function ReviewScreen({ theme, host, layout, navigation, onOpenBoard }: ReviewScreenProps) {
   const board = useBoardDoc();
   const { undo: archiveUndo, runUndo } = useArchiveUndo(board);
-  const { agents, offline } = useAgentDirectory();
+  const { agents, offline } = useAgentDirectory(host.id);
   const getOutcome = useRpc(reviewOutcomeRpc);
   const toast = useToast();
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -209,6 +210,7 @@ export function ReviewScreen({ theme, layout, navigation, onOpenBoard }: ReviewS
               theme={theme}
               row={selected}
               board={board}
+              hostId={host.id}
               agents={agents}
               dismissed={board.values.dismissedAttention}
               offline={offline}
@@ -243,6 +245,7 @@ export function ReviewScreen({ theme, layout, navigation, onOpenBoard }: ReviewS
             theme={theme}
             row={selected}
             board={board}
+            hostId={host.id}
             agents={agents}
             dismissed={board.values.dismissedAttention}
             offline={offline}
@@ -531,6 +534,7 @@ function DetailPane({
   theme,
   row,
   board,
+  hostId,
   agents,
   dismissed,
   offline,
@@ -544,6 +548,7 @@ function DetailPane({
   theme: PluginTheme;
   row: ReviewQueueRow;
   board: BoardDoc;
+  hostId: string;
   agents: Map<string, AgentEntry>;
   dismissed: Record<string, string>;
   offline: boolean;
@@ -576,8 +581,10 @@ function DetailPane({
     return () => animation.stop();
   }, [animateIn, opacity, reduceMotion]);
 
+  const block = offline ? "Reconnect to check worker requests before accepting." : acceptanceBlock(row.card, agents, hostId);
+
   async function accept() {
-    if (saving || sending || status === "loading") return;
+    if (block || saving || sending || status === "loading") return;
     setSaving(true);
     const stamp = new Date().toISOString();
     // Rebases can run this transform repeatedly; only the winning attempt's
@@ -587,12 +594,7 @@ function DetailPane({
     let reason: string | null;
     try {
       reason = await board.updateCards((current) => {
-        const result = recordAccept(current, { cardId: row.card.id, agentId: row.agent.id }, stamp, (agentId) => {
-          const run = current.find((card) => card.id === row.card.id)?.runs.find((candidate) => candidate.agentId === agentId);
-          const agent = agents.get(agentId);
-          if (!run || !agent) return false;
-          return visibleLane(agent, dismissed, isAccepted(run)) !== null;
-        });
+        const result = acceptReview(current, row, directoryFor(paseo).snapshot(), hostId, dismissed, stamp);
         landed = result.undo;
         acceptedCards = result.next;
         return result.next;
@@ -669,7 +671,11 @@ function DetailPane({
             </>
           )}
         </ScrollView>
+        {block ? (
+          <Text style={{ color: theme.colors.statusWarning, padding: 12, fontSize: 12 }}>{block}</Text>
+        ) : null}
         <ReviewFooter
+          acceptanceBlocked={Boolean(block)}
           theme={theme}
           agentId={row.agent.id}
           navigation={navigation}
@@ -1003,6 +1009,7 @@ function DecisionRow({
 }
 
 function ReviewFooter({
+  acceptanceBlocked,
   theme,
   agentId,
   navigation,
@@ -1024,6 +1031,7 @@ function ReviewFooter({
   draft: string;
   saving: boolean;
   sending: boolean;
+  acceptanceBlocked: boolean;
   actionsEnabled: boolean;
   continueEnabled: boolean;
   inputRef: React.RefObject<TextInput | null>;
@@ -1033,7 +1041,7 @@ function ReviewFooter({
 }) {
   const pending = saving || sending;
   const sendDisabled = pending || !draft.trim() || !continueEnabled;
-  const acceptDisabled = pending || !actionsEnabled;
+  const acceptDisabled = pending || acceptanceBlocked || !actionsEnabled;
   const footer = { padding: 12, borderTopWidth: 1, borderColor: theme.colors.border };
   const inspect = navigation ? (
     <Pressable

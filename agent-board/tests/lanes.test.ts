@@ -133,3 +133,11 @@ describe("isDismissed", () => {
     expect(isDismissed(agent({ id: "a" }), {})).toBe(false);
   });
 });
+
+describe("pending requests", () => {
+  it("surfaces a question without a permission flag and restores Running when it clears", () => {
+    const asking = agent({ id: "a", status: "running", pendingPermissions: [{ id: "q", kind: "question" }] });
+    expect(laneOf(asking)).toBe("needsYou");
+    expect(laneOf({ ...asking, pendingPermissions: [] })).toBe("running");
+  });
+});

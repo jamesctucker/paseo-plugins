@@ -51,15 +51,15 @@ function Counts({ theme, counts }: { theme: PluginTheme; counts: Record<Lane, nu
 function BoardItem({ theme, host, currentScreen, openScreen }: PluginSidebarItemProps) {
   // This item is always mounted, which keeps the shared agent directory and
   // the gate cache warm: the counts stay live and the board opens on warm data.
-  const { agents } = useAgentDirectory();
+  const { agents } = useAgentDirectory(host.id);
   const board = useBoardDoc();
   const gatesApi = useGates(board, host.id);
   const counts = useMemo(() => {
-    const counts = laneCounts(board.values.cards, agents, board.values.dismissedAttention);
+    const counts = laneCounts(board.values.cards, agents, board.values.dismissedAttention, host.id);
     // Gates are needs-you items: chain stalls, not-Done nags, review asks,
     // and manual reminders all wait on the user, not on an agent.
     return { ...counts, needsYou: counts.needsYou + gatesApi.gates.length };
-  }, [board.values.cards, board.values.dismissedAttention, agents, gatesApi.gates]);
+  }, [board.values.cards, board.values.dismissedAttention, agents, gatesApi.gates, host.id]);
   return (
     <SidebarRow
       icon={BOARD_ICON}
@@ -80,7 +80,7 @@ export default function contribute(client: PluginClientContext) {
   client.addScreen({
     id: "board",
     title: "Agent Board",
-    Component: (props) => <BoardScreen {...props} onOpenSettings={openSettings} onOpenIntegrations={openIntegrations} onOpenCard={openCard} onOpenReview={openReview} onOpenWeekReview={openWeekReview} />,
+    Component: (props) => <BoardScreen key={props.host.id} {...props} onOpenSettings={openSettings} onOpenIntegrations={openIntegrations} onOpenCard={openCard} onOpenReview={openReview} onOpenWeekReview={openWeekReview} />,
   });
 
   client.addScreen({

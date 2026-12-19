@@ -2,7 +2,9 @@ import type { RpcOutput } from "@getpaseo/plugin";
 import { reviewOutcomeRpc } from "../shared/contracts";
 import { dependents, handoffReady } from "../shared/depends";
 import type { BoardCard, CardRun } from "../shared/settings";
-import type { AgentEntry } from "./agent-directory";
+import { isAccepted, pendingWorker, visibleLane } from "../shared/lanes";
+import { recordAccept } from "../shared/undo";
+import type { AgentEntry, DirectoryState } from "./agent-directory";
 import { partitionRailRows } from "./rail";
 
 export interface ReviewQueueRow {
@@ -32,6 +34,36 @@ export function reviewQueue(
       run: card.runs[runNumber - 1],
     }))
     .sort((a, b) => a.agent.updatedAt.localeCompare(b.agent.updatedAt));
+}
+
+export function acceptanceBlock(card: BoardCard, agents: Map<string, AgentEntry>, hostId: string) {
+  for (const agent of agents.values()) {
+    if (!agent.parentAgentId) continue;
+    if (card.runs.some(run => pendingWorker(agent, run, agents, hostId))) {
+      return "Resolve the worker request in Needs you before accepting this run.";
+    }
+  }
+  return null;
+}
+
+/** Recheck the live directory on every settings conflict retry. */
+export function acceptReview(
+  cards: BoardCard[], row: ReviewQueueRow, { agents, offline }: DirectoryState,
+  hostId: string, dismissed: Record<string, string>, stamp: string,
+) {
+  const card = cards.find(candidate => candidate.id === row.card.id);
+  const target = agents.get(row.agent.id);
+  if (offline || !card || !target || visibleLane(target, dismissed) !== "review") {
+    throw new Error("Refresh Review before accepting this run.");
+  }
+  const block = acceptanceBlock(card, agents, hostId);
+  if (block) throw new Error(block);
+  return recordAccept(cards, { cardId: card.id, agentId: target.id }, stamp, agentId => {
+    const run = card.runs.find(candidate => candidate.agentId === agentId);
+    const agent = agents.get(agentId);
+    if (!run || !agent) return false;
+    return visibleLane(agent, dismissed, isAccepted(run)) !== null;
+  });
 }
 
 export function nextSelection(

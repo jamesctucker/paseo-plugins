@@ -26,6 +26,7 @@ import { focusRun } from "../shared/lanes";
 import { blockedByLive, handoffReady } from "../shared/depends";
 import { visibleIntegrations } from "../shared/integrations";
 import { useGates } from "./gates";
+import { QuestionPane, useRequests } from "./question-pane";
 import { CardRow } from "./card-row";
 import { BoardActions, UtilityRail, type Channel, type UtilityPanel } from "./dock";
 import { partitionRailRows, Rail } from "./rail";
@@ -82,7 +83,8 @@ export function BoardScreen({ theme, host, layout, navigation, onOpenSettings, o
   const stopAgent = useRpc(boardStopRpc);
   const getCapabilities = useRpc(boardCapabilitiesRpc);
   const toast = useToast();
-  const { agents, offline } = useAgentDirectory();
+  const { agents, offline } = useAgentDirectory(host.id);
+  const requestsOffline = offline || board.offline;
   const workspaceRuntimes = useWorkspaceRuntimes();
   const gatesApi = useGates(board, host.id);
   const { undo: archiveUndo, runUndo } = useArchiveUndo(board);
@@ -221,7 +223,8 @@ export function BoardScreen({ theme, host, layout, navigation, onOpenSettings, o
   const days = useMemo(() => weekDays(week), [week]);
   /** Every live card, whichever column it is in: Agents follows work from any day. */
   const live = useMemo(() => cards.filter((card) => !card.archivedAt), [cards]);
-  const railRows = useMemo(() => partitionRailRows(live, agents, board.values.dismissedAttention), [live, agents, board.values.dismissedAttention]);
+  const railRows = useMemo(() => partitionRailRows(live, agents, board.values.dismissedAttention, host.id), [live, agents, board.values.dismissedAttention, host.id]);
+  const requests = useRequests(railRows.needsYou, host.id, requestsOffline, navigation);
   const backlog = useMemo(() => columnCards(cards, null), [cards]);
   const byDay = useMemo(() => new Map(days.map((day) => [day, columnCards(cards, day)] as const)), [cards, days]);
   const doneByDay = useMemo(() => new Map(days.map((day) => [day, doneOn(cards, day)] as const)), [cards, days]);
@@ -614,6 +617,7 @@ export function BoardScreen({ theme, host, layout, navigation, onOpenSettings, o
         theme={theme}
         compact={stacked}
         card={card}
+        request={requests.chip(card.id, card.day === null ? "Backlog" : "board")}
         agent={focus?.agent ?? null}
         runStartedAt={focus ? Date.parse(focus.run.startedAt) : null}
         prSignal={hostPrSignal(card)}
@@ -774,6 +778,7 @@ export function BoardScreen({ theme, host, layout, navigation, onOpenSettings, o
       canStop={canStop}
       stoppingIds={stoppingIds}
       gates={gatesApi.gates}
+      requestAction={requests.action}
       onOpenAgent={openAgent}
       onOpenCard={onOpenCard}
       onOpenReview={onOpenReview}
@@ -868,6 +873,9 @@ export function BoardScreen({ theme, host, layout, navigation, onOpenSettings, o
     />
   );
 
+  const questionPane = requests.visible ? (
+    <QuestionPane theme={theme} hostId={host.id} requests={requests} width={stacked ? undefined : Math.max(360, Math.min(480, width - 896))} />
+  ) : null;
   const supportingPanel = openPanel ? (
     <View
       style={
@@ -881,7 +889,7 @@ export function BoardScreen({ theme, host, layout, navigation, onOpenSettings, o
               zIndex: 20,
               backgroundColor: theme.colors.surface0,
             }
-          : { width: panelWidth, borderLeftWidth: 1, borderLeftColor: theme.colors.border }
+          : { display: requests.visible ? "none" : "flex", width: panelWidth, borderLeftWidth: 1, borderLeftColor: theme.colors.border }
       }
     >
       {openPanel === "backlog" ? (
@@ -917,10 +925,11 @@ export function BoardScreen({ theme, host, layout, navigation, onOpenSettings, o
       integrations={addedChannels}
       backlogCount={backlog.length}
       runningCount={railRows.running.length}
-      needsCount={railRows.needsYou.length + gatesApi.gates.length}
+      needsAgents={railRows.needsYou.length}
+      gateCount={gatesApi.gates.length}
       reviewCount={railRows.review.length}
       onOpenReview={onOpenReview}
-      onOpenPanel={togglePanel}
+      onOpenPanel={panel => { requests.close(); togglePanel(panel); }}
       onOpenChannel={(channel) => setOpenChannel(openChannel === channel ? null : channel)}
       onOpenIntegrations={onOpenIntegrations}
     />
@@ -931,7 +940,8 @@ export function BoardScreen({ theme, host, layout, navigation, onOpenSettings, o
     const shownDone = doneByDay.get(focusedDay) ?? [];
     return (
       <DragSurface theme={theme} onDrop={dropCard} onWidth={setWidth}>
-        <View style={{ flex: 1, minWidth: 0 }}>
+        {questionPane}
+        <View style={{ flex: 1, minWidth: 0, display: requests.visible ? "none" : "flex" }}>
           <View style={{ flex: 1, minHeight: 0 }}>
             <DragScrollView
               axis="grid"
@@ -1021,6 +1031,7 @@ export function BoardScreen({ theme, host, layout, navigation, onOpenSettings, o
         )}
         {quickAddField}
       </View>
+      {questionPane}
       {supportingPanel}
       {utilityRail}
       {sheets}

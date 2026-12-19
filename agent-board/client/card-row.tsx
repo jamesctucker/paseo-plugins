@@ -46,6 +46,7 @@ export interface CardRowProps {
   onLongPress?(): void;
   onRun?(): void;
   onOpenAgent?(): void;
+  request?: { text: string; label: string; onPress?: () => void } | null;
   onToggleSelect?(): void;
   /** The title of an unlinked agent (or its workspace) naming this card. */
   suggestion?: string | null;
@@ -74,6 +75,7 @@ export function CardRow({
   onLongPress,
   onRun,
   onOpenAgent,
+  request,
   onToggleSelect,
   suggestion,
   onLinkSuggestion,
@@ -146,7 +148,13 @@ export function CardRow({
   const repoName = dense ? (card.github?.repo.split("/").pop() ?? card.github?.repo) : card.github?.repo;
   const keyText = grouped ? null : card.source === "github" ? repoName : card.jiraKey ?? null;
   const chipBody = liveChip(theme, agent, runStartedAt);
-  const chip = agent && onOpenAgent && chipBody ? (
+  const chip = request ? (
+    <Pressable accessibilityRole="button" accessibilityLabel={`${card.title}, ${request.label}`}
+      accessibilityState={{ disabled: !request.onPress }} disabled={!request.onPress}
+      onPress={request.onPress} style={{ minHeight: compact ? 44 : 28, maxWidth: "100%", justifyContent: "center" }}>
+      <Chip theme={theme} text={request.text} color={request.onPress ? theme.colors.statusWarning : theme.colors.foregroundMuted} />
+    </Pressable>
+  ) : agent && onOpenAgent && chipBody ? (
     <Pressable accessibilityRole="button" accessibilityLabel="Open agent" onPress={onOpenAgent} style={{ minHeight: compact ? 44 : undefined, justifyContent: "center" }}>
       {chipBody}
     </Pressable>
@@ -180,7 +188,7 @@ export function CardRow({
     Boolean(statusChip) ||
     Boolean(prSignal?.checksStatus) ||
     prSignal?.reviewDecision === "changes_requested" ||
-    chipBody !== null;
+    Boolean(request) || chipBody !== null;
 
   return (
     <Animated.View

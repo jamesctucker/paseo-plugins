@@ -1,8 +1,11 @@
+import { laneCounts } from "../shared/lanes";
 import { describe, expect, it, vi } from "vitest";
 import { partitionRailRows } from "../client/rail";
 import type { AgentEntry } from "../client/agent-directory";
 import {
   continuePrefill,
+  acceptReview,
+  acceptanceBlock,
   handoffOffer,
   nextSelection,
   progressLabel,
@@ -323,4 +326,57 @@ describe("continuePrefill", () => {
   it("cuts the flattened decision content to 140 characters before wrapping", () => {
     expect(continuePrefill("x".repeat(160))).toBe(`Re: “${"x".repeat(140)}” `);
   });
+});
+
+it("puts only verified workers in Needs you and retains their lead's own lane", () => {
+  const lead = agent("lead", { status: "running", attentionReason: null });
+  const worker = agent("worker", { parentAgentId: lead.id, pendingPermissions: [{ id: "q", kind: "question" }] });
+  const other = { ...worker, id: "other", workspaceId: "workspace-1", parentServerId: "remote" };
+  const agents = new Map([lead, worker, other, agent("unrelated", { attentionReason: "permission" })].map(a => [a.id, a]));
+  const cards = [card("A", [run("old"), run("lead")])];
+  const rows = partitionRailRows(cards, agents, {});
+  expect(rows.needsYou).toMatchObject([{ agent: worker, runNumber: 2, card: { id: "A" } }]);
+  expect(rows.running.map(row => row.agent.id)).toEqual(["lead"]);
+  expect(rows.review).toEqual([]);
+  expect(laneCounts(cards, agents)).toEqual({ needsYou: 1, running: 1, review: 0 });
+  cards.push(card("B", [run("worker")]));
+  expect(partitionRailRows(cards, agents, {}).needsYou).toMatchObject([{ card: { id: "B" }, runNumber: 1 }]);
+  expect(laneCounts(cards, agents).needsYou).toBe(1);
+  agents.delete("lead");
+  expect(partitionRailRows(cards.slice(0, 1), agents, {}).needsYou).toEqual([]);
+});
+
+it("links direct cross-workspace workers only through a matching lead run", () => {
+  const lead = agent("lead");
+  const worker = agent("other-workspace", { workspaceId: "worker-space", parentAgentId: "lead", attentionReason: "permission" });
+  const remote = { ...worker, id: "remote", parentServerId: "another-host" };
+  const agents = new Map([lead, worker, remote].map(a => [a.id, a]));
+  const cards = [card("A", [run("lead")])];
+  expect(partitionRailRows(cards, agents, {}).needsYou.map(r => r.agent.id)).toEqual(["other-workspace"]);
+  expect(laneCounts(cards, agents).needsYou).toBe(1);
+  lead.workspaceId = "wrong";
+  expect(laneCounts(cards, agents).needsYou).toBe(0);
+});
+
+it("keeps a finished lead in Review until its worker request is resolved", () => {
+  const lead = agent("lead");
+  const worker = agent("worker", {
+    workspaceId: "other", parentAgentId: "lead", parentServerId: "local",
+    status: "running", attentionReason: null, pendingPermissions: [{ id: "q", kind: "question" }],
+  });
+  const agents = new Map([[lead.id, lead], [worker.id, worker]]);
+  const cards = [card("C", [run("lead")])];
+  const [row] = reviewQueue(cards, agents, {});
+  const accept = () => acceptReview(cards, row, { agents, offline: false }, "local", {}, "stamp");
+  expect(row.agent).toBe(lead);
+  expect(acceptanceBlock(row.card, agents, "local")).toMatch(/Needs you/);
+  expect(accept).toThrow(/Needs you/);
+  expect(cards[0].archivedAt).toBeNull();
+  expect(cards[0].runs[0].acceptedAt).toBeNull();
+  expect(acceptanceBlock(row.card, agents, "remote")).toBeNull();
+  worker.pendingPermissions = [];
+  expect(acceptanceBlock(row.card, agents, "local")).toBeNull();
+  expect(accept().next[0].archivedAt).toBe("stamp");
+  worker.attentionReason = "permission";
+  expect(accept).toThrow(/Needs you/);
 });

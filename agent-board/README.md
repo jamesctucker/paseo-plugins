@@ -36,16 +36,28 @@ bullet journal; it never replaces the tracker or the plan.
   a card's detail screen or with `PROJ-142: fix the retry logic` in quick-add. Tasks sharing an
   issue render under an issue header (key, title, one status badge), reorder as a unit, archive
   one by one, and close out with a single archive-all.
-- **Needs you** collects permission requests, reminders and Linear chain
+- **Needs you** collects agent questions, permission requests, reminders and Linear chain
   stalls ("Yours" for a creative next-up, "Resumable" for a rote one), archived cards whose
   tracker issue still isn't Done, PRs awaiting your review or carrying change requests, and
   manual reminders from quick-add `! text`. Automatic gates self-clear when tracker state
   moves; the Needs you count includes them.
 - **Agents panel**: all runs linked to active cards, including earlier runs. When multiple runs
-  share a card, their run numbers distinguish them. The card shortcut prioritizes permission
-  requests, then running agents, then undismissed results. Review permissions in the agent
-  to see the complete operation before deciding.
-  Running, Needs you and Review each have a separate count and shortcut.
+  share a card, their run numbers distinguish them. The card shortcut prioritizes requests,
+  then running agents, then undismissed results. It counts distinct requests per agent.
+  A **question set** is one request with several prompts. Needs you counts each agent
+  once and adds outstanding gates. Tap **Card** to see task details.
+- **Questions** open in Paseo's native chat beside the week or full screen on a phone.
+  Pick a request when several agents need input. Back returns through the picker or
+  Needs you to the same day. **Open agent** opens the whole conversation. Board shows
+  a prompt only when the live request contains a complete native form. Permissions,
+  mixed or unsupported requests and clients without embedded chat open the exact agent.
+  Offline or unverified requests cannot be opened. When a request changes or clears,
+  the chat closes without assuming an answer was delivered.
+- **Pod workers** appear under their linked lead, even in another workspace on the
+  same host. A direct card link takes precedence. Worker questions open the worker’s
+  conversation. An outstanding worker request keeps the finished lead available in
+  Review and disables Accept until you resolve it. Board hides the normal chat composer
+  and leaves answers, permissions, scope and staffing decisions to you in Paseo.
 - **Run loop**: card → a short form (workspace, **pre-seeded editable prompt**, model,
   thinking level) with one Run button (Cmd+Enter on desktop). The workspace defaults to the
   card’s last active workspace or a new one for a fresh card. The picker also takes a repo path (checked before anything is created) or a

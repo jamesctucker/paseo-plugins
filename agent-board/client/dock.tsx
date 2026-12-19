@@ -1,6 +1,7 @@
 import { Pressable, ScrollView, Text, View } from "react-native";
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon, Modal } from "@getpaseo/plugin/client/ui";
+import { needsBreakdown } from "./requests";
 import { useCardDrag } from "./card-drag";
 import { INTEGRATION_ICONS } from "./brand-icons";
 import type { IntegrationDescriptor, IntegrationId } from "../shared/integrations";
@@ -18,7 +19,8 @@ export function UtilityRail({
   backlogCount,
   runningCount,
   reviewCount,
-  needsCount,
+  needsAgents,
+  gateCount,
   onOpenReview,
   onOpenPanel,
   onOpenChannel,
@@ -32,7 +34,8 @@ export function UtilityRail({
   backlogCount: number;
   runningCount: number;
   reviewCount: number;
-  needsCount: number;
+  needsAgents: number;
+  gateCount: number;
   onOpenReview(): void;
   onOpenPanel(panel: UtilityPanel): void;
   onOpenChannel(channel: Channel): void;
@@ -76,9 +79,9 @@ export function UtilityRail({
         compact={onAdd !== undefined}
         theme={theme}
         label="Needs you"
-        accessibilityLabel={`Needs you, ${needsCount} items`}
+        accessibilityLabel={`Needs you, ${needsBreakdown(needsAgents, gateCount)}`}
         icon="Bell"
-        count={needsCount}
+        count={needsAgents + gateCount}
         active={activePanel === "needsYou"}
         onPress={() => onOpenPanel("needsYou")}
       />

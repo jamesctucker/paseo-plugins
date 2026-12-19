@@ -1,10 +1,10 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
-import { usePaseo } from "@getpaseo/plugin/client";
-import { AGENT_PAGE_LIMIT, createSnapshotLander } from "./agent-pages";
+import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from "react";
+import { useHosts, usePaseo } from "@getpaseo/plugin/client";
+import { AGENT_PAGE_LIMIT, createSnapshotLander, type AgentPage, type AgentPageRequest } from "./agent-pages";
 
 /**
  * Live agent directory for the rail, card chips, and the sidebar counts. One
- * module-level subscription shared by every consumer: the sidebar item is
+ * subscription per host shared by every consumer: the sidebar item is
  * always mounted, so the directory stays warm and the board paints live data
  * on the first frame. When the last consumer unmounts, the subscription
  * lingers 30 seconds before releasing, so reopening the board is instant.
@@ -14,6 +14,7 @@ import { AGENT_PAGE_LIMIT, createSnapshotLander } from "./agent-pages";
 export interface PermissionRequestLite {
   id: string;
   kind: string;
+  input?: unknown;
   name?: string;
   title?: string;
 }
@@ -32,6 +33,8 @@ export interface AgentEntry {
   workspaceId: string | null;
   createdAt: string;
   parentAgentId: string | null;
+  parentServerId?: string | null;
+  activeTurnId?: string | null;
 }
 
 interface DirectoryAgent {
@@ -46,35 +49,23 @@ interface DirectoryAgent {
   archivedAt?: string | null;
   workspaceId?: string | null;
   createdAt?: string;
-  parentAgentId?: string | null;
+  activeTurn?: { turnId: string } | null;
   labels?: Record<string, string>;
 }
 
-interface DirectoryState {
+export interface DirectoryState {
   agents: Map<string, AgentEntry>;
   offline: boolean;
 }
 
 const EMPTY: DirectoryState = { agents: new Map(), offline: false };
 
-const store: {
-  paseo: unknown;
-  state: DirectoryState;
-  listeners: Set<() => void>;
-  refcount: number;
-  release: (() => void) | null;
-  linger: ReturnType<typeof setTimeout> | null;
-} = {
-  paseo: null,
-  state: EMPTY,
-  listeners: new Set(),
-  refcount: 0,
-  release: null,
-  linger: null,
-};
-
-function emit() {
-  for (const listener of store.listeners) listener();
+// The protocol omits the parent server label for local delegation.
+function parentAddress(labels: DirectoryAgent["labels"]) {
+  return {
+    parentAgentId: labels?.["paseo.parent-agent-id"]?.trim() || null,
+    parentServerId: labels?.["paseo.parent-server-id"]?.trim() || null,
+  };
 }
 
 function toEntry(agent: DirectoryAgent): AgentEntry {
@@ -89,119 +80,152 @@ function toEntry(agent: DirectoryAgent): AgentEntry {
     updatedAt: agent.updatedAt,
     workspaceId: agent.workspaceId ?? null,
     createdAt: agent.createdAt ?? agent.updatedAt,
-    // Subagents may carry their parent only as a label.
-    parentAgentId: agent.parentAgentId ?? agent.labels?.["paseo.parent-agent-id"] ?? null,
+    activeTurnId: agent.activeTurn?.turnId ?? null,
+    ...parentAddress(agent.labels),
   };
 }
 
-function upsert(agent: DirectoryAgent) {
-  const next = new Map(store.state.agents);
-  if (agent.archivedAt) next.delete(agent.id);
-  else next.set(agent.id, toEntry(agent));
-  store.state = { ...store.state, agents: next };
-  emit();
+interface DirectoryHost {
+  agents: {
+    list(input: AgentPageRequest | { subscribe: {}; page: { limit: number } }): Promise<{
+      entries: AgentPage<DirectoryAgent>["entries"];
+      subscription?: {
+        release(): void;
+        subscribe(observer: {
+          snapshot(page: AgentPage<DirectoryAgent>): void;
+          update(message: unknown): void;
+          error(): void;
+        }): void;
+      };
+    }>;
+  };
 }
 
-function applyUpdate(message: any) {
-  if (message.type !== "agent_update") return;
-  const update = message.payload as
-    | { kind: "upsert"; agent: DirectoryAgent }
-    | { kind?: string; agentId?: string };
-  if (update.kind === "upsert" && "agent" in update) upsert(update.agent);
-  else if ("agentId" in update && update.agentId) {
-    const next = new Map(store.state.agents);
-    next.delete(update.agentId as string);
-    store.state = { ...store.state, agents: next };
-    emit();
-  }
+function applyUpdate(agents: Map<string, AgentEntry>, message: any) {
+  if (message.type !== "agent_update") return agents;
+  const update = message.payload;
+  const next = new Map(agents);
+  if (update.kind === "upsert") {
+    const agent = update.agent;
+    if (agent.archivedAt) next.delete(agent.id);
+    else next.set(agent.id, toEntry(agent));
+  } else if (update.agentId) next.delete(update.agentId);
+  return next;
 }
 
-function open(paseo: any) {
-  store.paseo = paseo;
-  let release: (() => void) | null = null;
+function open(paseo: DirectoryHost, publish: (state: DirectoryState) => void, failed: () => void) {
   let stopped = false;
-
-  const lander = createSnapshotLander<DirectoryAgent>({
-    replace: (entries) => {
-      if (stopped) return;
-      const next = new Map<string, AgentEntry>();
-      for (const { agent } of entries) {
-        if (agent.archivedAt) continue;
-        next.set(agent.id, toEntry(agent));
-      }
-      store.state = { agents: next, offline: false };
-      emit();
-    },
-    update: applyUpdate,
-  });
-
-  store.state = { ...store.state, offline: false };
-  paseo.agents
-    .list({ subscribe: {}, page: { limit: AGENT_PAGE_LIMIT } })
-    .then(({ subscription }: any) => {
-      if (stopped) {
-        void subscription.release();
-        return;
-      }
-      release = () => void subscription.release();
-      subscription.subscribe({
-        snapshot: (snapshot: any) => lander.snapshot(snapshot, (input) => paseo.agents.list(input)),
-        update: (message: any) => lander.update(message),
-        error: () => {
-          store.state = { ...store.state, offline: true };
-          emit();
-        },
-      });
-    })
-    .catch(() => {
-      if (!stopped) {
-        store.state = { ...store.state, offline: true };
-        emit();
-      }
-    });
-
-  store.release = () => {
+  let release: (() => void) | undefined;
+  let state: DirectoryState | undefined;
+  function land(next: DirectoryState) {
+    if (stopped) return;
+    state = next;
+    publish(state);
+  }
+  function stop() {
     stopped = true;
     release?.();
-  };
-}
-
-function teardown() {
-  store.release?.();
-  store.release = null;
-  store.paseo = null;
-}
-
-function acquire(paseo: unknown): () => void {
-  if (store.linger) {
-    clearTimeout(store.linger);
-    store.linger = null;
   }
-  if (store.paseo !== paseo) {
-    teardown();
-    open(paseo);
+  function offline() {
+    if (stopped) return;
+    stop();
+    failed();
   }
-  store.refcount += 1;
-  return () => {
-    store.refcount -= 1;
-    if (store.refcount > 0) return;
-    // Keep the last snapshot for instant repaints; only the live feed ends.
-    store.linger = setTimeout(teardown, 30_000);
-  };
+  const lander = createSnapshotLander<DirectoryAgent>({
+    replace(entries) {
+      const agents = new Map<string, AgentEntry>();
+      for (const { agent } of entries) {
+        if (!agent.archivedAt) agents.set(agent.id, toEntry(agent));
+      }
+      land({ agents, offline: false });
+    },
+    update(message) {
+      if (state && !stopped) land({ ...state, agents: applyUpdate(state.agents, message) });
+    },
+  });
+  paseo.agents.list({ subscribe: {}, page: { limit: AGENT_PAGE_LIMIT } })
+    .then(({ subscription }) => {
+      if (!subscription) return offline();
+      if (stopped) return subscription.release();
+      release = () => void subscription.release();
+      subscription.subscribe({
+        snapshot(page) {
+          if (!stopped) lander.snapshot(page, input => stopped ? Promise.resolve({ entries: [] }) : paseo.agents.list(input));
+        },
+        update: lander.update,
+        error: offline,
+      });
+    }).catch(offline);
+  return stop;
 }
 
-function subscribe(listener: () => void): () => void {
-  store.listeners.add(listener);
-  return () => store.listeners.delete(listener);
+function createDirectory(paseo: DirectoryHost) {
+  let state = EMPTY;
+  let online = true;
+  let release: (() => void) | undefined;
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  let linger: ReturnType<typeof setTimeout> | undefined;
+  const listeners = new Set<() => void>();
+  function publish(next: DirectoryState) {
+    state = next;
+    for (const listener of listeners) listener();
+  }
+  function failed() {
+    release = undefined;
+    publish({ ...state, offline: true });
+    if (listeners.size) retry = setTimeout(connect, 5_000);
+  }
+  function connect() {
+    clearTimeout(retry);
+    if (online && listeners.size) release ??= open(paseo, publish, failed);
+  }
+  // The transport can drop the subscription snapshot without notifying its error observer.
+  function setOnline(connected: boolean) {
+    if (online === connected) return;
+    online = connected;
+    if (online) return connect();
+    clearTimeout(retry);
+    release?.();
+    release = undefined;
+    publish({ ...state, offline: true });
+  }
+  function subscribe(listener: () => void) {
+    clearTimeout(linger);
+    listeners.add(listener);
+    if (listeners.size === 1) connect();
+    return () => {
+      listeners.delete(listener);
+      if (listeners.size) return;
+      clearTimeout(retry);
+      linger = setTimeout(() => {
+        release?.();
+        release = undefined;
+        state = EMPTY;
+      }, 30_000);
+    };
+  }
+  return { subscribe, setOnline, snapshot: () => state };
 }
 
-export function useAgentDirectory(): {
-  agents: Map<string, AgentEntry>;
-  offline: boolean;
-} {
-  const paseo = usePaseo();
-  useEffect(() => acquire(paseo), [paseo]);
-  return useSyncExternalStore(subscribe, () => store.state);
+const directories = new WeakMap<DirectoryHost, ReturnType<typeof createDirectory>>();
+
+export function directoryFor(paseo: DirectoryHost) {
+  let directory = directories.get(paseo);
+  if (!directory) {
+    directory = createDirectory(paseo);
+    directories.set(paseo, directory);
+  }
+  return directory;
+}
+
+export function useAgentDirectory(hostId?: string): DirectoryState {
+  const directory = directoryFor(usePaseo());
+  const online = useHosts().some(host => host.serverId === hostId && host.status === "online");
+  useLayoutEffect(() => {
+    if (hostId) directory.setOnline(online);
+  }, [directory, hostId, online]);
+  const state = useSyncExternalStore(directory.subscribe, directory.snapshot);
+  return hostId && !online ? { ...state, offline: true } : state;
 }
 
 /**

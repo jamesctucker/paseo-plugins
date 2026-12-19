@@ -1,7 +1,7 @@
 /**
  * Lane bucketing for board-linked agents, shared by the rail, the sidebar
- * counts, and tests. Three disjoint buckets, matched in order: a permission
- * wait outranks running, and both outrank a bare attention flag.
+ * counts, and tests. Three disjoint buckets, matched in order: a pending
+ * request outranks running, and both outrank a bare attention flag.
  */
 
 export type Lane = "needsYou" | "running" | "review";
@@ -12,10 +12,14 @@ export interface LaneAgent {
   requiresAttention: boolean;
   attentionReason: string | null;
   updatedAt: string;
+  parentServerId?: string | null;
+  parentAgentId?: string | null;
+  workspaceId?: string | null;
+  pendingPermissions?: readonly { id: string; kind: string }[];
 }
 
 export function laneOf(agent: LaneAgent): Lane | null {
-  if (agent.attentionReason === "permission") return "needsYou";
+  if (agent.status !== "closed" && (agent.pendingPermissions?.length || agent.attentionReason === "permission")) return "needsYou";
   if (agent.status === "running" || agent.status === "initializing") return "running";
   if (agent.requiresAttention) return "review";
   return null;
@@ -23,7 +27,7 @@ export function laneOf(agent: LaneAgent): Lane | null {
 
 interface LinkedCard {
   archivedAt?: string | null;
-  runs: readonly { agentId: string; acceptedAt?: string | null }[];
+  runs: readonly { agentId: string; workspaceId?: string; acceptedAt?: string | null }[];
 }
 
 export function* linkedRuns<C extends LinkedCard>(cards: readonly C[]) {
@@ -70,18 +74,49 @@ export function focusRun<R extends { agentId: string; acceptedAt?: string | null
   return best;
 }
 
+export function matchesWorker(agent: LaneAgent, run: { agentId: string }, hostId?: string) {
+  if (!agent.workspaceId || agent.parentAgentId !== run.agentId) return false;
+  return !agent.parentServerId || agent.parentServerId === hostId;
+}
+
+export function pendingWorker(
+  agent: LaneAgent, run: LinkedCard["runs"][number], agents: ReadonlyMap<string, LaneAgent>, hostId?: string,
+) {
+  if (!matchesWorker(agent, run, hostId) || laneOf(agent) !== "needsYou") return false;
+  return Boolean(run.workspaceId) && agents.get(run.agentId)?.workspaceId === run.workspaceId;
+}
+
+/** Workers contribute only requests. An explicit run link always owns the agent. */
+export function* laneRows<C extends LinkedCard, A extends LaneAgent>(
+  cards: readonly C[],
+  agents: ReadonlyMap<string, A>,
+  dismissed: Record<string, string>,
+  hostId?: string,
+) {
+  const links = new Map(Array.from(linkedRuns(cards), link => [link.agentId, link]));
+  for (const { card, index, agentId } of links.values()) {
+    const agent = agents.get(agentId);
+    if (!agent) continue;
+    const run = card.runs[index];
+    const lane = visibleLane(agent, dismissed, isAccepted(run));
+    if (lane) yield { card, index, agent, lane };
+  }
+  for (const agent of agents.values()) {
+    if (!agent.parentAgentId || links.has(agent.id)) continue;
+    const link = links.get(agent.parentAgentId);
+    if (!link || !pendingWorker(agent, link.card.runs[link.index], agents, hostId)) continue;
+    yield { card: link.card, index: link.index, agent, lane: "needsYou" as const };
+  }
+}
+
 export function laneCounts(
   cards: readonly LinkedCard[],
   agents: ReadonlyMap<string, LaneAgent>,
   dismissed: Record<string, string> = {},
+  hostId?: string,
 ): Record<Lane, number> {
   const counts: Record<Lane, number> = { needsYou: 0, running: 0, review: 0 };
-  for (const { card, index, agentId } of linkedRuns(cards)) {
-    const agent = agents.get(agentId);
-    if (!agent) continue;
-    const lane = visibleLane(agent, dismissed, isAccepted(card.runs[index]));
-    if (lane) counts[lane] += 1;
-  }
+  for (const { lane } of laneRows(cards, agents, dismissed, hostId)) counts[lane] += 1;
   return counts;
 }
 

@@ -4,10 +4,12 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import type { BoardCard } from "../shared/settings";
 import { useElapsed } from "./clock";
-import { linkedRuns, visibleLane } from "../shared/lanes";
+import { laneRows } from "../shared/lanes";
 import { gateUrl, type Gate } from "../shared/gates";
 import { LinkRow, PulseDot, attentionColor, monoFont } from "./ui";
-import type { AgentEntry, PermissionRequestLite } from "./agent-directory";
+import { needsBreakdown } from "./requests";
+import { RequestItem, type RequestAction } from "./question-pane";
+import type { AgentEntry } from "./agent-directory";
 
 /** Board-linked agents only. Permission waits and manual gates share Needs you. */
 export interface RailProps {
@@ -19,6 +21,7 @@ export interface RailProps {
   canStop: boolean;
   stoppingIds: ReadonlySet<string>;
   gates: Gate[];
+  requestAction(row: RailRowData): RequestAction;
   onOpenAgent(agentId: string): void;
   onOpenCard(cardId: string): void;
   onOpenReview(): void;
@@ -37,15 +40,11 @@ interface RailRowData {
 }
 
 /** One partition feeds both the Agents panel and its collapsed-rail badge. */
-export function partitionRailRows(cards: BoardCard[], agents: Map<string, AgentEntry>, dismissed: Record<string, string>) {
+export function partitionRailRows(cards: BoardCard[], agents: Map<string, AgentEntry>, dismissed: Record<string, string>, hostId?: string) {
   const running: RailRowData[] = [];
   const needsYou: RailRowData[] = [];
   const review: RailRowData[] = [];
-  for (const { card, index, agentId } of linkedRuns(cards)) {
-    const agent = agents.get(agentId);
-    if (!agent) continue;
-    const lane = visibleLane(agent, dismissed, Boolean(card.runs[index].acceptedAt));
-    if (!lane) continue;
+  for (const { card, index, agent, lane } of laneRows(cards, agents, dismissed, hostId)) {
     const row = { agent, card, startedAt: Date.parse(card.runs[index].startedAt), runNumber: index + 1 };
     if (lane === "running") running.push(row);
     else if (lane === "needsYou") needsYou.push(row);
@@ -73,6 +72,7 @@ export function Rail({
   canStop,
   stoppingIds,
   gates,
+  requestAction,
   onOpenAgent,
   onOpenCard,
   onOpenReview,
@@ -129,7 +129,7 @@ export function Rail({
       <SectionHeader
         theme={theme}
         text="Needs you"
-        count={needsYou.length + gates.length}
+        count={needsBreakdown(needsYou.length, gates.length)}
         open={needsOpen}
         onToggle={() => setNeedsOpen(!needsOpen)}
       />
@@ -153,26 +153,9 @@ export function Rail({
               ))}
             </View>
           ) : null}
-          {needsYou.map(({ agent, card, runNumber }) => (
-            <View key={agent.id}>
-              <RailRow
-                theme={theme}
-                card={card}
-                runNumber={runNumber}
-                color={attentionColor(theme, agent.attentionReason)}
-                label="Needs you"
-                onPress={() => onOpenAgent(agent.id)}
-                onOpenCard={() => onOpenCard(card.id)}
-              />
-              {agent.pendingPermissions.length > 0 ? (
-                <PermissionBlock
-                  theme={theme}
-                  request={agent.pendingPermissions[0]}
-                  more={agent.pendingPermissions.length - 1}
-                  onGoAnswer={() => onOpenAgent(agent.id)}
-                />
-              ) : null}
-            </View>
+          {needsYou.map(row => (
+            <RequestItem key={row.agent.id} row={row} theme={theme}
+              action={requestAction(row)} onOpenCard={() => onOpenCard(row.card.id)} />
           ))}
           {!needsYou.length && !gates.length && !offline ? (
             <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>Nothing needs you.</Text>
@@ -239,7 +222,7 @@ function SectionHeader({
 }: {
   theme: PluginTheme;
   text: string;
-  count: number;
+  count: number | string;
   open: boolean;
   onToggle(): void;
 }) {
@@ -247,13 +230,13 @@ function SectionHeader({
     <Pressable
       accessibilityRole="button"
       accessibilityState={{ expanded: open }}
-      accessibilityLabel={open ? `Collapse ${text}` : `Expand ${text}`}
+      accessibilityLabel={`${open ? "Collapse" : "Expand"} ${text}, ${count}`}
       onPress={onToggle}
       hitSlop={6}
       style={{ flexDirection: "row", alignItems: "center", gap: 6, minHeight: 44 }}
     >
       <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11, fontWeight: "600", letterSpacing: 0.4 }}>{text}</Text>
-      {count > 0 ? (
+      {count ? (
         <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11 }}>{count}</Text>
       ) : null}
       <View style={{ transform: [{ rotate: open ? "0deg" : "180deg" }] }}>
@@ -482,27 +465,5 @@ function GateRow({
     <LinkRow href={url} accessibilityLabel={gateTitle(gate)}>
       {body}
     </LinkRow>
-  );
-}
-
-// A short provider title cannot convey the full operation or permission scope.
-function PermissionBlock({
-  theme,
-  request,
-  more,
-  onGoAnswer,
-}: {
-  theme: PluginTheme;
-  request: PermissionRequestLite;
-  more: number;
-  onGoAnswer(): void;
-}) {
-  return (
-    <Pressable accessibilityRole="button" onPress={onGoAnswer} style={{ minHeight: 44, paddingLeft: 19, paddingBottom: 8, gap: 4 }}>
-      <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }} numberOfLines={2}>
-        {(request.title ?? request.name ?? "Permission requested") + (more > 0 ? ` · +${more} more` : "")}
-      </Text>
-      <Text style={{ color: theme.colors.accent, fontSize: 12, fontWeight: "600" }}>Review in agent</Text>
-    </Pressable>
   );
 }
