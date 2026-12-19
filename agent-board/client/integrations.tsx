@@ -15,6 +15,8 @@ export interface IntegrationsScreenProps extends PluginScreenProps {
 
 export function IntegrationsScreen({ theme, layout, onOpenBoard, onOpenSettings }: IntegrationsScreenProps) {
   const board = useBoardDoc();
+  const [width, setWidth] = useState<number>();
+  const compact = layout.compact || (width !== undefined && width < 720);
   const jira = useSettings(jiraConfigDoc);
   const github = useSettings(githubConfigDoc);
   const linear = useSettings(linearConfigDoc);
@@ -49,20 +51,20 @@ export function IntegrationsScreen({ theme, layout, onOpenBoard, onOpenSettings 
     };
   }
 
-  const backButton = <BackToBoard theme={theme} compact={layout.compact} onPress={onOpenBoard} />;
+  const backButton = <BackToBoard theme={theme} compact={compact} onPress={onOpenBoard} />;
   const addedList = (
     <AddedSources
       theme={theme}
       integrations={added}
-      compact={layout.compact}
+      compact={compact}
       loading={board.loading}
       onConfigure={onOpenSettings}
     />
   );
 
   return (
-    <View style={{ flex: 1, flexDirection: layout.compact ? "column" : "row", backgroundColor: theme.colors.surface0 }}>
-      {!layout.compact ? (
+    <View onLayout={(event) => setWidth(event.nativeEvent.layout.width)} style={{ flex: 1, flexDirection: compact ? "column" : "row", backgroundColor: theme.colors.surface0 }}>
+      {!compact ? (
         <View style={{ width: 240, padding: 16, gap: 20, borderRightWidth: 1, borderRightColor: theme.colors.border }}>
           {backButton}
           <View style={{ gap: 10 }}>
@@ -76,10 +78,10 @@ export function IntegrationsScreen({ theme, layout, onOpenBoard, onOpenSettings 
       ) : null}
 
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ flexGrow: 1 }}>
-        <View style={{ width: "100%", maxWidth: 920, alignSelf: "center", padding: layout.compact ? 16 : 28, gap: 18 }}>
-          {layout.compact ? backButton : null}
+        <View style={{ width: "100%", maxWidth: 920, alignSelf: "center", padding: compact ? 16 : 28, gap: 18 }}>
+          {compact ? backButton : null}
           <View style={{ gap: 6 }}>
-            <Text style={{ color: theme.colors.foreground, fontSize: layout.compact ? 24 : 28, fontWeight: "600" }}>
+            <Text style={{ color: theme.colors.foreground, fontSize: compact ? 24 : 28, fontWeight: "600" }}>
               Integrations
             </Text>
             <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13, lineHeight: 19, maxWidth: 640 }}>
@@ -102,13 +104,13 @@ export function IntegrationsScreen({ theme, layout, onOpenBoard, onOpenSettings 
               borderColor: theme.colors.border,
               borderRadius: 8,
               paddingHorizontal: 12,
-              paddingVertical: layout.compact ? 11 : 9,
-              minHeight: layout.compact ? 44 : 37,
+              paddingVertical: compact ? 11 : 9,
+              minHeight: compact ? 44 : 37,
               fontSize: 14,
             }}
           />
 
-          {layout.compact ? (
+          {compact ? (
             <View style={{ gap: 10 }}>
               <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11, fontWeight: "600", letterSpacing: 0.3 }}>
                 ADDED TO AGENT BOARD
@@ -138,7 +140,7 @@ export function IntegrationsScreen({ theme, layout, onOpenBoard, onOpenSettings 
                 <IntegrationRow
                   key={integration.id}
                   theme={theme}
-                  compact={layout.compact}
+                  compact={compact}
                   integration={integration}
                   added={board.values.selectedIntegrations.includes(integration.id)}
                   loading={board.loading}
@@ -153,7 +155,7 @@ export function IntegrationsScreen({ theme, layout, onOpenBoard, onOpenSettings 
               {filtered.length === 0 ? (
                 <View style={{ padding: 24, alignItems: "center", gap: 10, backgroundColor: theme.colors.surface1 }}>
                   <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13 }}>No integrations match “{query.trim()}”.</Text>
-                  <RowAction theme={theme} compact={layout.compact} label="Clear search" onPress={() => setQuery("")} />
+                  <RowAction theme={theme} compact={compact} label="Clear search" onPress={() => setQuery("")} />
                 </View>
               ) : null}
             </View>

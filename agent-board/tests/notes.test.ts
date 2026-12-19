@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { noteKey } from "../shared/notes";
+import { createNoteWriter, noteKey } from "../shared/notes";
 import type { BoardCard } from "../shared/settings";
 
 function card(id: string, partial: Partial<BoardCard> = {}): BoardCard {
@@ -32,4 +32,28 @@ describe("noteKey", () => {
   it("falls back to the card id for prompt cards, dying with the card", () => {
     expect(noteKey(card("card-abc"))).toBe("card-abc");
   });
+});
+
+
+it("serializes slow edits and keeps a queued revert even if it matches the original", async () => {
+  const writer = createNoteWriter();
+  const writes: string[] = [];
+  let finish!: () => void;
+  const delay = new Promise<void>((resolve) => { finish = resolve; });
+  const save = async (_key: string, text: string) => {
+    writes.push(text);
+    await delay;
+    return null;
+  };
+  const first = writer.write("a", "One", save);
+  const second = writer.write("a", "One two", save);
+  expect(writer.write("a", "One two", save)).toBe(second);
+  const last = writer.write("a", "", save);
+  await Promise.resolve();
+  expect(writes).toEqual(["One"]);
+  expect(writer.pending("a")).toBe("");
+  finish();
+  await Promise.all([first, second, last]);
+  expect(writes).toEqual(["One", "One two", ""]);
+  expect(writer.pending("a")).toBeUndefined();
 });

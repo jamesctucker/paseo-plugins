@@ -921,6 +921,8 @@ export function SpawnSheet({ theme, card, open, onOpenChange, onSpawned, onOpenA
           onPress={() => (confirming ? setConfirming(false) : onOpenChange(false))}
           style={({ pressed }) => ({
             paddingHorizontal: 14,
+            justifyContent: "center",
+            minHeight: 44,
             paddingVertical: 8,
             borderRadius: 8,
             borderWidth: 1,
@@ -942,6 +944,7 @@ export function SpawnSheet({ theme, card, open, onOpenChange, onSpawned, onOpenA
             alignItems: "center",
             gap: 8,
             paddingHorizontal: 16,
+            minHeight: 44,
             paddingVertical: 8,
             borderRadius: 8,
             backgroundColor: theme.colors.accent,

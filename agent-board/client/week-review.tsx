@@ -11,20 +11,18 @@ import {
   retroOutcomeAgentIds,
   type ReviewOutcome,
 } from "../shared/retro";
-import { weekStart } from "../shared/week";
+import { formatWeekRange, weekStart } from "../shared/week";
 import { useAgentDirectory } from "./agent-directory";
 import { useBoardDoc } from "./board-doc";
 import { GroupLabel } from "./ui";
 
 export function WeekReviewScreen({
   theme,
-  layout,
-  navigation,
+  params,
   onOpenBoard,
 }: {
   theme: PluginTheme;
-  layout: PluginScreenProps["layout"];
-  navigation?: PluginScreenProps["navigation"];
+  params: PluginScreenProps["params"];
   onOpenBoard(): void;
 }) {
   const board = useBoardDoc();
@@ -33,10 +31,12 @@ export function WeekReviewScreen({
   const toast = useToast();
   const [now] = useState(() => new Date());
   const [outcomes, setOutcomes] = useState<ReadonlyMap<string, ReviewOutcome>>(() => new Map());
-  const start = weekStart(localDay(now));
+  const requested = params.week;
+  const start = typeof requested === "string" && /^\d{4}-\d{2}-\d{2}$/.test(requested) && weekStart(requested) === requested
+    ? requested : weekStart(localDay(now));
   const outcomeAgentIds = useMemo(
-    () => retroOutcomeAgentIds(board.values.cards, agents, now),
-    [board.values.cards, agents, now],
+    () => retroOutcomeAgentIds(board.values.cards, agents, now, start),
+    [board.values.cards, agents, now, start],
   );
   const outcomeAgentKey = outcomeAgentIds.join("\n");
 
@@ -62,8 +62,8 @@ export function WeekReviewScreen({
   }, [getOutcome, outcomeAgentKey]);
 
   const retro = useMemo(
-    () => buildRetro(board.values.cards, agents, outcomes, now),
-    [board.values.cards, agents, outcomes, now],
+    () => buildRetro(board.values.cards, agents, outcomes, now, start),
+    [board.values.cards, agents, outcomes, now, start],
   );
 
   async function copyRetro() {
@@ -75,17 +75,6 @@ export function WeekReviewScreen({
     }
   }
 
-  if (retro.finished.length === 0 && retro.accepted.length === 0) {
-    return (
-      <View style={{ flex: 1, alignItems: "center", justifyContent: "center", gap: 12, padding: 24, backgroundColor: theme.colors.surface0 }}>
-        <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13 }}>Nothing finished this week.</Text>
-        <Pressable accessibilityRole="button" onPress={onOpenBoard} hitSlop={6}>
-          <Text style={{ color: theme.colors.accent, fontSize: 12 }}>Back to board</Text>
-        </Pressable>
-      </View>
-    );
-  }
-
   return (
     <View style={{ flex: 1, minHeight: 0, backgroundColor: theme.colors.surface0 }}>
       <View style={{ padding: 16, paddingBottom: 0 }}>
@@ -95,20 +84,20 @@ export function WeekReviewScreen({
             maxWidth: 720,
             alignSelf: "center",
             flexDirection: "row",
-            flexWrap: layout.compact ? "wrap" : "nowrap",
+            flexWrap: "wrap",
             alignItems: "center",
             gap: 8,
           }}
         >
           <Text style={{ color: theme.colors.foreground, fontSize: 15, fontWeight: "600" }}>Week review</Text>
-          <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>{start}</Text>
+          <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>{formatWeekRange(start)} · {start.slice(0, 4)}</Text>
           <View style={{ flex: 1, minWidth: 12 }} />
           <View style={{ flexDirection: "row", alignItems: "center", gap: 16 }}>
             <Pressable
               accessibilityRole="button"
               onPress={() => void copyRetro()}
               hitSlop={6}
-              style={{ minHeight: layout.compact ? 44 : undefined, justifyContent: "center" }}
+              style={{ minHeight: 44, justifyContent: "center" }}
             >
               <Text style={{ color: theme.colors.accent, fontSize: 12, fontWeight: "600" }}>Copy as markdown</Text>
             </Pressable>
@@ -116,7 +105,7 @@ export function WeekReviewScreen({
               accessibilityRole="button"
               onPress={onOpenBoard}
               hitSlop={6}
-              style={{ minHeight: layout.compact ? 44 : undefined, justifyContent: "center" }}
+              style={{ minHeight: 44, justifyContent: "center" }}
             >
               <Text style={{ color: theme.colors.accent, fontSize: 12 }}>Back to board</Text>
             </Pressable>
@@ -180,7 +169,7 @@ export function WeekReviewScreen({
 
           <RetroSection
             theme={theme}
-            title={`Still on the board (${retro.openCards.length})`}
+            title={`Unfinished (${retro.openCards.length})`}
             empty={retro.openCards.length === 0}
           >
             <View style={{ gap: 10 }}>

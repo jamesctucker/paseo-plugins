@@ -28,6 +28,7 @@ import type { AgentEntry } from "./agent-directory";
 const LANDING_WINDOW_MS = 1_200;
 
 export interface CardRowProps {
+  compact: boolean;
   theme: PluginTheme;
   card: BoardCard;
   agent: AgentEntry | null;
@@ -43,6 +44,7 @@ export interface CardRowProps {
   selected?: boolean;
   onPress(): void;
   onLongPress?(): void;
+  onRun?(): void;
   onOpenAgent?(): void;
   onToggleSelect?(): void;
   /** The title of an unlinked agent (or its workspace) naming this card. */
@@ -58,6 +60,7 @@ export interface CardRowProps {
 }
 
 export function CardRow({
+  compact,
   theme,
   card,
   agent,
@@ -69,6 +72,7 @@ export function CardRow({
   selected = false,
   onPress,
   onLongPress,
+  onRun,
   onOpenAgent,
   onToggleSelect,
   suggestion,
@@ -114,7 +118,7 @@ export function CardRow({
         alignItems: "center" as const,
         gap: dense ? 4 : 8,
         rowGap: 2,
-        flexWrap: dense ? ("wrap" as const) : ("nowrap" as const),
+        flexWrap: "wrap" as const,
       },
       key: {
         color: theme.colors.foregroundMuted,
@@ -143,7 +147,7 @@ export function CardRow({
   const keyText = grouped ? null : card.source === "github" ? repoName : card.jiraKey ?? null;
   const chipBody = liveChip(theme, agent, runStartedAt);
   const chip = agent && onOpenAgent && chipBody ? (
-    <Pressable accessibilityRole="button" accessibilityLabel="Open agent" onPress={onOpenAgent} hitSlop={6}>
+    <Pressable accessibilityRole="button" accessibilityLabel="Open agent" onPress={onOpenAgent} style={{ minHeight: compact ? 44 : undefined, justifyContent: "center" }}>
       {chipBody}
     </Pressable>
   ) : (
@@ -203,12 +207,12 @@ export function CardRow({
               accessibilityState={{ checked: selected }}
               accessibilityLabel={`${selected ? "Unselect" : "Select"} ${card.title}`}
               onPress={onToggleSelect}
-              hitSlop={4}
+              style={compact ? { width: 44, height: 44, alignItems: "center", justifyContent: "center" } : { padding: 4 }}
             >
               <Icon name={selected ? "Check" : "Circle"} size={13} color={selected ? theme.colors.accent : theme.colors.foregroundMuted} />
             </Pressable>
           ) : null}
-          {onLongPress ? <CardGrip theme={theme} card={card} onPress={onLongPress} /> : null}
+          {onLongPress ? <CardGrip compact={compact} theme={theme} card={card} onPress={onLongPress} /> : null}
           <Icon name={sourceGlyph(card.source)} size={14} color={theme.colors.foregroundMuted} />
           <SourceTag theme={theme} source={card.source} />
           {/* The rote/creative doctrine lives on the card; unrouted is shown
@@ -229,7 +233,20 @@ export function CardRow({
           {hasNote ? <Icon name="FileText" size={12} color={theme.colors.foregroundMuted} /> : null}
           <View style={styles.spacer} />
           {dense ? null : chips}
-          {dense ? null : <Icon name="ChevronRight" size={14} color={theme.colors.foregroundMuted} />}
+          {onRun ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Open run form for ${card.title}`}
+              onPress={onRun}
+              style={({ pressed }) => ({
+                minWidth: compact ? 44 : 32, minHeight: compact ? 44 : 28,
+                alignItems: "center", justifyContent: "center", borderRadius: 6,
+                backgroundColor: pressed ? theme.colors.surface2 : "transparent",
+              })}
+            >
+              <Icon name="Play" size={14} color={theme.colors.accent} />
+            </Pressable>
+          ) : null}
         </View>
         <Text style={styles.title} numberOfLines={dense ? 3 : 2}>
           {card.title}

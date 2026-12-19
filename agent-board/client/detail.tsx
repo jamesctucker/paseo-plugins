@@ -7,7 +7,7 @@ import { formatElapsed, formatRelative, localDay } from "../shared/day";
 import { siblingDay } from "../shared/week";
 import { cardKey, insertAtGroupEnd, isDuplicate, siblingTaskCard, taskDisplayTitle } from "../shared/groups";
 import { nextUp, type ChainInfo } from "../shared/gates";
-import { noteKey } from "../shared/notes";
+import { createNoteWriter, noteKey } from "../shared/notes";
 import { recordArchive, UNDO_WINDOW_MS, type ArchiveUndo } from "../shared/undo";
 import { ArchiveUndoBar, pushArchiveUndo, useArchiveUndo } from "./undo";
 import { prSignalForCard } from "../shared/pr-signal";
@@ -53,7 +53,7 @@ export function CardDetailScreen({ theme, host, params, navigation, onOpenCard, 
   const { agents } = useAgentDirectory();
   const now = useTicker();
   const toast = useToast();
-  const [spawnOpen, setSpawnOpen] = useState(false);
+  const [spawnOpen, setSpawnOpen] = useState(params.action === "run");
   const [linkOpen, setLinkOpen] = useState(false);
   const [dependenciesOpen, setDependenciesOpen] = useState(false);
   const [dependencyDraft, setDependencyDraft] = useState<string[]>([]);
@@ -75,13 +75,14 @@ export function CardDetailScreen({ theme, host, params, navigation, onOpenCard, 
     disarmDelete();
     disarmArchive();
     disarmArchiveAll();
+    setSpawnOpen(params.action === "run");
     setRunsExpanded(false);
     setLinkOpen(false);
     setDependenciesOpen(false);
     setTaskDraft("");
     // disarm identity is stable per mount
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cardId]);
+  }, [cardId, params.action]);
 
   const cards = board.values.cards;
   const index = cards.findIndex((card) => card.id === params.cardId);
@@ -142,8 +143,28 @@ export function CardDetailScreen({ theme, host, params, navigation, onOpenCard, 
   // render so no exit ever saves through a stale revision.
   const thisNoteKey = card ? noteKey(card) : "";
   const savedNote = thisNoteKey ? board.values.cardNotes[thisNoteKey] : undefined;
-  const [noteDraft, setNoteDraft] = useState(savedNote?.text ?? "");
-  const noteDirty = noteDraft.trim() !== (savedNote?.text ?? "");
+  const [writer] = useState(createNoteWriter);
+  const [edits, setEdits] = useState(new Map<string, string>());
+  const noteDraft = edits.get(thisNoteKey) ?? savedNote?.text ?? "";
+  const noteDirty = edits.has(thisNoteKey) && (noteDraft.trim() !== (savedNote?.text ?? "") ||
+    (writer.pending(thisNoteKey) ?? noteDraft.trim()) !== noteDraft.trim());
+  function setNoteDraft(text: string) {
+    setNoteDeleteUndo(null);
+    setEdits((current) => new Map(current).set(thisNoteKey, text));
+  }
+
+  // A settings snapshot acknowledges only the text it actually contains.
+  useEffect(() => {
+    if (!edits.has(thisNoteKey) || noteDraft !== (savedNote?.text ?? "")) return;
+    const pending = writer.pending(thisNoteKey);
+    if (pending !== undefined && pending !== noteDraft.trim()) return;
+    setEdits((current) => {
+      if (current.get(thisNoteKey) !== noteDraft) return current;
+      const next = new Map(current);
+      next.delete(thisNoteKey);
+      return next;
+    });
+  }, [writer, thisNoteKey, savedNote?.text, noteDraft, edits]);
   const [noteSaveError, setNoteSaveError] = useState<{ key: string; reason: string } | null>(null);
   const [noteDeleteUndo, setNoteDeleteUndo] = useState<{ key: string; text: string; expiresAt: number } | null>(null);
   const noteLive = useRef({ key: thisNoteKey, text: noteDraft });
@@ -153,11 +174,12 @@ export function CardDetailScreen({ theme, host, params, navigation, onOpenCard, 
   flushNote.current = (key: string, text: string) => {
     if (!key) return;
     const trimmed = text.trim();
-    const priorText = board.values.cardNotes[key]?.text;
+    const priorText = writer.pending(key) ?? board.values.cardNotes[key]?.text;
     // The doc already holds it (a debounce beat a switch-flush to the same
     // text) — saving would manufacture a false conflict toast.
     if ((priorText ?? "") === trimmed) return;
-    void board.saveNote(key, trimmed).then((reason) => {
+    void writer.write(key, trimmed, board.saveNote).then((reason) => {
+      if (noteLive.current.key !== key || noteLive.current.text.trim() !== trimmed) return;
       if (reason) {
         setNoteSaveError({ key, reason });
         // Offline failure would otherwise toast once per debounce cycle.
@@ -178,13 +200,6 @@ export function CardDetailScreen({ theme, host, params, navigation, onOpenCard, 
       if (trimmed === "" && priorText) setNoteDeleteUndo({ key, text: priorText, expiresAt: Date.now() + UNDO_WINDOW_MS });
     });
   };
-  // Reseed on card switch, and on our own save landing: an in-flight flush
-  // makes this screen not-quite the only writer, so updatedAt must reseed too
-  // or a fast A→B→A switch can resurrect stale text.
-  useEffect(() => {
-    setNoteDraft(savedNote?.text ?? "");
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [thisNoteKey, savedNote?.updatedAt]);
   const notePrev = useRef({ key: thisNoteKey, text: noteDraft, dirty: noteDirty });
   useEffect(() => {
     const before = notePrev.current;
@@ -531,6 +546,7 @@ export function CardDetailScreen({ theme, host, params, navigation, onOpenCard, 
                     onPress={() => {
                       const undo = noteDeleteUndo;
                       setNoteDeleteUndo(null);
+                      setNoteDraft(undo.text);
                       flushNote.current(undo.key, undo.text);
                     }}
                     hitSlop={6}
@@ -611,6 +627,8 @@ export function CardDetailScreen({ theme, host, params, navigation, onOpenCard, 
                   borderColor: theme.colors.border,
                   borderRadius: 8,
                   paddingHorizontal: 10,
+                  minHeight: 44,
+                  justifyContent: "center",
                   paddingVertical: 6,
                   fontSize: 12,
                 }}
@@ -627,6 +645,8 @@ export function CardDetailScreen({ theme, host, params, navigation, onOpenCard, 
                   borderColor: theme.colors.border,
                   borderRadius: 8,
                   paddingHorizontal: 12,
+                  minHeight: 44,
+                  justifyContent: "center",
                   paddingVertical: 6,
                   opacity: taskDraft.trim().length === 0 ? 0.5 : 1,
                 }}
@@ -675,7 +695,7 @@ export function CardDetailScreen({ theme, host, params, navigation, onOpenCard, 
               accessibilityRole="button"
               accessibilityLabel="Manage blockers"
               onPress={() => setDependenciesOpen(true)}
-              hitSlop={6}
+              style={{ minHeight: 44, minWidth: 44, justifyContent: "center" }}
             >
               <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11 }}>Manage</Text>
             </Pressable>
@@ -783,7 +803,7 @@ export function CardDetailScreen({ theme, host, params, navigation, onOpenCard, 
             accessibilityLabel="Link an existing agent to this card"
             onPress={() => setLinkOpen(true)}
             hitSlop={4}
-            style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 6, paddingVertical: 3, opacity: pressed ? 0.7 : 1 })}
+            style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 6, minHeight: 44, opacity: pressed ? 0.7 : 1 })}
           >
             <Icon name="Link" size={11} color={theme.colors.foregroundMuted} />
             <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11 }}>Link an existing agent…</Text>
@@ -809,7 +829,7 @@ export function CardDetailScreen({ theme, host, params, navigation, onOpenCard, 
                 accessibilityRole="button"
                 accessibilityLabel="Open the running agent"
                 onPress={() => navigation?.openAgent({ agentId: liveAgentId })}
-                style={{ backgroundColor: theme.colors.accent, borderRadius: 8, paddingHorizontal: 14, paddingVertical: 7 }}
+                style={{ backgroundColor: theme.colors.accent, borderRadius: 8, paddingHorizontal: 14, justifyContent: "center", minHeight: 44, paddingVertical: 7 }}
               >
                 <Text style={{ color: theme.colors.accentForeground, fontSize: 13, fontWeight: "600" }}>Open agent</Text>
               </Pressable>
@@ -825,7 +845,7 @@ export function CardDetailScreen({ theme, host, params, navigation, onOpenCard, 
                   borderColor: theme.colors.border,
                   borderRadius: 8,
                   paddingHorizontal: 12,
-                  paddingVertical: 7,
+                  justifyContent: "center", minHeight: 44, paddingVertical: 7,
                   opacity: liveBlockers.length > 0 ? 0.5 : 1,
                 }}
               >
@@ -843,7 +863,7 @@ export function CardDetailScreen({ theme, host, params, navigation, onOpenCard, 
                 backgroundColor: theme.colors.accent,
                 borderRadius: 8,
                 paddingHorizontal: 14,
-                paddingVertical: 7,
+                justifyContent: "center", minHeight: 44, paddingVertical: 7,
                 opacity: liveBlockers.length > 0 ? 0.5 : 1,
               }}
             >
@@ -878,7 +898,7 @@ export function CardDetailScreen({ theme, host, params, navigation, onOpenCard, 
               borderColor: archiveArmed ? theme.colors.statusWarning : theme.colors.border,
               borderRadius: 8,
               paddingHorizontal: 10,
-              paddingVertical: 7,
+              justifyContent: "center", minHeight: 44, paddingVertical: 7,
             }}
           >
             <Text style={{ color: archiveArmed ? theme.colors.statusWarning : theme.colors.foreground, fontSize: 13, fontWeight: archiveArmed ? "600" : "400" }}>
@@ -911,7 +931,7 @@ export function CardDetailScreen({ theme, host, params, navigation, onOpenCard, 
               borderColor: deleteArmed ? theme.colors.statusDanger : theme.colors.border,
               borderRadius: 8,
               paddingHorizontal: 10,
-              paddingVertical: 7,
+              justifyContent: "center", minHeight: 44, paddingVertical: 7,
             }}
           >
             <Text style={{ color: theme.colors.statusDanger, fontSize: 13, fontWeight: deleteArmed ? "600" : "400" }}>
@@ -926,7 +946,7 @@ export function CardDetailScreen({ theme, host, params, navigation, onOpenCard, 
       <SpawnSheet
         theme={theme}
         card={card}
-        open={spawnOpen}
+        open={spawnOpen && liveBlockers.length === 0 && !card.archivedAt}
         handoff={handoff}
         onOpenChange={setSpawnOpen}
         onSpawned={(cardId, run) => {

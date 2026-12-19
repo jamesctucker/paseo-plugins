@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { partitionRailRows } from "../client/rail";
 import type { AgentEntry } from "../client/agent-directory";
 import {
   continuePrefill,
@@ -133,6 +134,10 @@ describe("reviewQueue", () => {
       [blocked, errored, accepted, idle, dismissed, running, unlinked].map((entry) => [entry.id, entry]),
     );
 
+    const lanes = partitionRailRows([linkedCard], agents, { dismissed: dismissed.updatedAt });
+    expect(lanes.needsYou.map((row) => row.agent.id)).toEqual(["blocked"]);
+    expect(lanes.running.map((row) => row.agent.id)).toEqual(["running"]);
+    expect(lanes.review.map((row) => row.agent.id)).toEqual(["errored", "idle"]);
     expect(reviewQueue([linkedCard], agents, { dismissed: dismissed.updatedAt }).map((row) => row.agent.id)).toEqual([
       "errored",
       "idle",

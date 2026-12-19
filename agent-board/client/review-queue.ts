@@ -25,7 +25,6 @@ export function reviewQueue(
   dismissed: Record<string, string>,
 ): ReviewQueueRow[] {
   return partitionRailRows(cards, agents, dismissed).review
-    .filter(({ agent }) => agent.attentionReason !== "permission")
     .map(({ agent, card, runNumber }) => ({
       agent,
       card,

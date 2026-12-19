@@ -22,9 +22,9 @@ export interface WeekRetro {
 }
 
 /** Local calendar boundaries keep the retrospective aligned with the board's week. */
-function inCurrentWeek(value: string, start: string, now: Date): boolean {
+function inWeek(value: string, start: string, now: Date): boolean {
   const date = new Date(value);
-  return date.getTime() <= now.getTime() && localDay(date) >= start;
+  return date.getTime() <= now.getTime() && weekStart(localDay(date)) === start;
 }
 
 function isFinished(agent: RetroAgent | undefined): boolean {
@@ -36,14 +36,14 @@ export function retroOutcomeAgentIds(
   cards: readonly BoardCard[],
   agents: ReadonlyMap<string, RetroAgent>,
   now: Date,
+  start = weekStart(localDay(now)),
 ): string[] {
-  const start = weekStart(localDay(now));
   const ids = new Set<string>();
   for (const card of cards) {
-    const finishedCard = card.archivedAt !== null && inCurrentWeek(card.archivedAt, start, now);
+    const finishedCard = card.archivedAt !== null && inWeek(card.archivedAt, start, now);
     for (const run of card.runs) {
-      const accepted = run.acceptedAt ? inCurrentWeek(run.acceptedAt, start, now) : false;
-      if (finishedCard || accepted || (!run.acceptedAt && isFinished(agents.get(run.agentId)))) ids.add(run.agentId);
+      const accepted = run.acceptedAt ? inWeek(run.acceptedAt, start, now) : false;
+      if (finishedCard || accepted || (!run.acceptedAt && inWeek(run.startedAt, start, now) && isFinished(agents.get(run.agentId)))) ids.add(run.agentId);
     }
   }
   return [...ids];
@@ -54,15 +54,15 @@ export function buildRetro(
   agents: ReadonlyMap<string, RetroAgent>,
   outcomes: ReadonlyMap<string, ReviewOutcome>,
   now: Date,
+  start = weekStart(localDay(now)),
 ): WeekRetro {
-  const start = weekStart(localDay(now));
   const finished: WeekRetro["finished"] = [];
   const accepted: WeekRetro["accepted"] = [];
   const openDecisions: WeekRetro["openDecisions"] = [];
   const openCards: WeekRetro["openCards"] = [];
 
   for (const card of cards) {
-    if (card.archivedAt !== null && inCurrentWeek(card.archivedAt, start, now)) {
+    if (card.archivedAt !== null && inWeek(card.archivedAt, start, now)) {
       finished.push({
         card,
         summaries: card.runs.map((run) => {
@@ -70,12 +70,12 @@ export function buildRetro(
           return { agentId: run.agentId, summary: outcome?.summary ?? "", tests: outcome?.tests ?? null };
         }),
       });
-    } else if (card.archivedAt === null) {
+    } else if (card.archivedAt === null && weekStart(card.day ?? localDay(now)) === start) {
       openCards.push({ card, day: card.day });
     }
 
     for (const [index, run] of card.runs.entries()) {
-      if (run.acceptedAt && inCurrentWeek(run.acceptedAt, start, now)) {
+      if (run.acceptedAt && inWeek(run.acceptedAt, start, now)) {
         accepted.push({
           card,
           agentId: run.agentId,
@@ -86,7 +86,7 @@ export function buildRetro(
       }
 
       const agent = agents.get(run.agentId);
-      if (run.acceptedAt || !isFinished(agent)) continue;
+      if (run.acceptedAt || !inWeek(run.startedAt, start, now) || !isFinished(agent)) continue;
       for (const decision of outcomes.get(run.agentId)?.decisions ?? []) {
         openDecisions.push({ card, text: decision.text });
       }

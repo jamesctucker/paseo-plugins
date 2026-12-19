@@ -11,3 +11,23 @@ import type { BoardCard } from "./settings";
 export function noteKey(card: BoardCard): string {
   return cardKey(card) ?? card.id;
 }
+
+
+/** A late save must never overtake a newer edit, including a change back to the original text. */
+export function createNoteWriter() {
+  const pending = new Map<string, { text: string; result: Promise<string | null> }>();
+  return {
+    pending(key: string) {
+      return pending.get(key)?.text;
+    },
+    write(key: string, text: string, save: (key: string, text: string) => Promise<string | null>) {
+      const previous = pending.get(key);
+      if (previous?.text === text) return previous.result;
+      const result = (previous?.result ?? Promise.resolve()).then(() => save(key, text)).finally(() => {
+        if (pending.get(key)?.result === result) pending.delete(key);
+      });
+      pending.set(key, { text, result });
+      return result;
+    },
+  };
+}

@@ -26,7 +26,7 @@ const BOARD_ICON = "SquareKanban";
 const LANE_STYLE: Record<Lane, { label: string; color(theme: PluginTheme): string }> = {
   needsYou: { label: "needs you", color: (theme) => theme.colors.statusWarning },
   running: { label: "running", color: (theme) => theme.colors.accent },
-  review: { label: "to review", color: (theme) => theme.colors.statusSuccess },
+  review: { label: "ready for review", color: (theme) => theme.colors.statusSuccess },
 };
 
 function Counts({ theme, counts }: { theme: PluginTheme; counts: Record<Lane, number> }) {
@@ -73,7 +73,7 @@ function BoardItem({ theme, host, currentScreen, openScreen }: PluginSidebarItem
 export default function contribute(client: PluginClientContext) {
   const openBoard = () => client.openScreen({ screenId: "board" });
   const openReview = () => client.openScreen({ screenId: "review" });
-  const openWeekReview = () => client.openScreen({ screenId: "week-review" });
+  const openWeekReview = (week?: string) => client.openScreen({ screenId: "week-review", params: week ? { week } : {} });
   const openIntegrations = () => client.openScreen({ screenId: "integrations" });
   const openSettings = () => client.openSettings("config");
 
@@ -95,8 +95,8 @@ export default function contribute(client: PluginClientContext) {
     Component: (props) => <WeekReviewScreen {...props} onOpenBoard={openBoard} />,
   });
 
-  function openCard(cardId: string) {
-    client.openScreen({ screenId: "card", params: { cardId } });
+  function openCard(cardId: string, action?: "run") {
+    client.openScreen({ screenId: "card", params: action ? { cardId, action } : { cardId } });
   }
 
   client.addScreen({

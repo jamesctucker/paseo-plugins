@@ -2,16 +2,22 @@
 
 A [Paseo](https://paseo.sh) plugin: a full-week execution board for one person. Readable
 Monday-through-Sunday day columns hold Jira, GitHub, Linear, and local prompt cards. Backlog
-and live agents share an optional side panel opened from the utility rail. Complements a paper
+and live agents share a panel opened from the desktop rail or mobile dock. Complements a paper
 bullet journal; it never replaces the tracker or the plan.
 
-- **Week board**: three equal-width days fill a typical window, four on wide screens, and
+- **Mobile and narrow panes** show one full-width day. Use the arrows to change weeks
+  and tap a date to switch days. The bottom dock opens **Backlog**, **Running**, **Needs you**
+  and **Review**. Tap **+** to type a task. Closing Quick-add keeps your draft while the
+  board stays open. The **…** menu contains **Select cards**, **Week review**, your added
+  sources and **Integrations**.
+- **Desktop week board**: three equal-width days fill a typical window, four on wide screens, and
   horizontal navigation reveals the rest without squeezing cards. Single arrows move a day;
   double arrows flip weeks and count neighboring live cards. Today is underlined, and each day
   carries a struck-through foot of what finished there.
-- **Backlog**: quick-add lands in the Backlog, so a thought can be captured without deciding
-  when it happens. Open it from the labeled rail button; its quiet count is wayfinding, not a
-  nag. Channel-sheet picks still go straight to the current day.
+- **Quick capture** saves to Backlog with Enter. Choose **Today** while typing or
+  **Move to Today** immediately after saving. Channel picks go straight to Today.
+- **Run** opens the editable launch form from a card's play button. Blocked cards
+  show their dependencies in detail. Starting an agent still requires confirmation in the form.
 - **Drag the grip** beside a card's source to reorder it or move it to another day or Backlog.
   The line shows where it will land. Hold near the edge to scroll, or drop on the Backlog
   button or a compact day chip. Release outside a target or press Escape to cancel.
@@ -30,16 +36,16 @@ bullet journal; it never replaces the tracker or the plan.
   a card's detail screen or with `PROJ-142: fix the retry logic` in quick-add. Tasks sharing an
   issue render under an issue header (key, title, one status badge), reorder as a unit, archive
   one by one, and close out with a single archive-all.
-- **Waiting on you**: Review opens with the standing list only you can clear — Linear chain
+- **Needs you** collects permission requests, reminders and Linear chain
   stalls ("Yours" for a creative next-up, "Resumable" for a rote one), archived cards whose
   tracker issue still isn't Done, PRs awaiting your review or carrying change requests, and
   manual reminders from quick-add `! text`. Automatic gates self-clear when tracker state
-  moves; the sidebar count folds them in.
+  moves; the Needs you count includes them.
 - **Agents panel**: all runs linked to active cards, including earlier runs. When multiple runs
   share a card, their run numbers distinguish them. The card shortcut prioritizes permission
   requests, then running agents, then undismissed results. Review permissions in the agent
   to see the complete operation before deciding.
-  The rail button stays labeled and carries the combined count when the panel is closed.
+  Running, Needs you and Review each have a separate count and shortcut.
 - **Run loop**: card → a short form (workspace, **pre-seeded editable prompt**, model,
   thinking level) with one Run button (Cmd+Enter on desktop). The workspace defaults to the
   card’s last active workspace or a new one for a fresh card. The picker also takes a repo path (checked before anything is created) or a
@@ -62,12 +68,13 @@ bullet journal; it never replaces the tracker or the plan.
   them from the Review screen. Card rows carry quiet Blocked and Handoff chips.
 - **Today focus**: a **Week | Today** toggle collapses the board to today's column beside
   the rail; the preference persists per host and the full week is one toggle away.
-- **Week review**: an on-demand retrospective from the board header — finished cards with
-  outcome summaries, accepted runs, decisions still open, and what's left on the board.
+- **Week review**: opens the displayed week. It groups completed cards, accepted runs,
+  open decisions from runs started that week and unfinished work planned for it. The
+  current week also includes Backlog. The Command Center opens the current week.
   **Copy as markdown** pastes into the paper journal. Nothing is scheduled.
 - **Chains**: a Linear card's detail shows its whole chain — every issue in the project with
   state, in delegation order — so a stalled chain's resume point is one tap away.
-- **Utility rail**: labeled Backlog and Agents buttons sit above the brand icons you explicitly
+- **Desktop utility rail**: Backlog, Running, Needs you and Review sit above the brand icons you explicitly
   add through **Apps → Integrations**. Only one supporting panel opens at a time, docked on
   desktop and as a drawer on compact screens. Each brand icon opens its sheet — assigned Jira
   issues, open PRs assigned to, created by, or awaiting review from you, or your assigned
@@ -107,7 +114,7 @@ paseo plugin install /absolute/path/to/paseo-plugins/agent-board
 
 ## Setup
 
-Open **Apps** on the board rail (or **Manage Agent Board integrations** in the Command Center)
+Open **… → Integrations** on mobile, **Apps** on desktop or **Manage Agent Board integrations** in the Command Center
 and choose **Add** for each service you want to use. Fresh boards start with none added; updating
 an existing board preserves its previous Jira, GitHub, and Linear channels. **Remove** hides the
 channel and stops its tracker reads without deleting credentials or existing cards. Add it again

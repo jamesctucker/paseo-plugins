@@ -38,7 +38,7 @@ export function SidePanel({
         <Text style={{ color: theme.colors.foreground, fontSize: 13, fontWeight: "600" }}>{title}</Text>
         {subtitle ? <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11 }}>{subtitle}</Text> : null}
         <View style={{ flex: 1 }} />
-        <Pressable accessibilityRole="button" accessibilityLabel={`Close ${title} panel`} onPress={onClose} hitSlop={8}>
+        <Pressable accessibilityRole="button" accessibilityLabel={`Close ${title} panel`} onPress={onClose} style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}>
           <Icon name="X" size={15} color={theme.colors.foregroundMuted} />
         </Pressable>
       </View>
@@ -54,6 +54,7 @@ export function BacklogPanel({
   renderCard,
   onArchiveAll,
   onOpenCard,
+  selectedCount,
   onDrop,
   onClose,
 }: {
@@ -63,6 +64,7 @@ export function BacklogPanel({
   renderCard(card: BoardCard, options: RenderCardOptions): ReactNode;
   onArchiveAll(group: CardGroup): void;
   onOpenCard(cardId: string): void;
+  selectedCount: number;
   onDrop(): void;
   onClose(): void;
 }) {
@@ -95,6 +97,12 @@ export function BacklogPanel({
           />
         )}
       </DragScrollView>
+      {selectedCount > 0 ? (
+        <Pressable accessibilityRole="button" onPress={onClose}
+          style={{ minHeight: 44, alignItems: "center", justifyContent: "center", backgroundColor: theme.colors.accent }}>
+          <Text style={{ color: theme.colors.accentForeground, fontWeight: "600" }}>Choose day ({selectedCount})</Text>
+        </Pressable>
+      ) : null}
     </SidePanel>
   );
 }

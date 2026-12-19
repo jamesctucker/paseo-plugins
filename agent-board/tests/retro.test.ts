@@ -213,3 +213,27 @@ describe("markdownRetro", () => {
     ].join("\n"));
   });
 });
+
+
+it("bounds completions, decisions and open work to the displayed week, including Sunday night", () => {
+  const start = "2026-12-07";
+  const finished = card("finished", { archivedAt: "2026-12-13T23:59:59", runs: [run("done")] });
+  const prior = card("prior", { day: start, runs: [run("accepted", "2026-12-07T00:00:00")] });
+  const cards = [finished, prior, card("later", { archivedAt: "2026-12-14T00:00:00" }),
+    card("current", { runs: [run("live")] }), card("backlog", { day: null })];
+  const agents = new Map([["live", agent("finished")]]);
+  const retro = buildRetro(cards, agents, new Map(), NOW, start);
+  expect(retro.finished.map((entry) => entry.card.id)).toEqual(["finished"]);
+  expect(retro.accepted.map((entry) => entry.agentId)).toEqual(["accepted"]);
+  expect(retro.openCards.map((entry) => entry.card.id)).toEqual(["prior"]);
+  expect(retroOutcomeAgentIds(cards, agents, NOW, start)).toEqual(["done", "accepted"]);
+  expect(markdownRetro(retro, start)).toContain("# Week of 2026-12-07");
+});
+
+it("retains unfinished work in a future week without counting future completions", () => {
+  const start = "2026-12-21";
+  const cards = [card("plan", { day: start }), card("future", { archivedAt: "2026-12-21T12:00:00" })];
+  const retro = buildRetro(cards, new Map(), new Map(), NOW, start);
+  expect(retro.finished).toEqual([]);
+  expect(retro.openCards.map(({ card }) => card.id)).toEqual(["plan"]);
+});

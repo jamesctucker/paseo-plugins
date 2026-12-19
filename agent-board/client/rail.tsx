@@ -9,20 +9,10 @@ import { gateUrl, type Gate } from "../shared/gates";
 import { LinkRow, PulseDot, attentionColor, monoFont } from "./ui";
 import type { AgentEntry, PermissionRequestLite } from "./agent-directory";
 
-/**
- * The live rail: board-linked agents only. Running above Review, so the day's
- * work-in-flight reads top-down. Running rows can be stopped in place; Review
- * rows open permission requests in their original agent for full context. It
- * deliberately does not mirror every agent on the daemon; that is
- * better-paseo's question.
- *
- * Review opens with "Waiting on you": the standing gates (chain stalls,
- * not-Done tracker issues, review asks, manual reminders) that only the user
- * clears — agent attention comes second because it usually answers itself.
- */
-
+/** Board-linked agents only. Permission waits and manual gates share Needs you. */
 export interface RailProps {
   theme: PluginTheme;
+  initialLane: "running" | "needsYou";
   rows: ReturnType<typeof partitionRailRows>;
   offline: boolean;
   staleSources: string[];
@@ -49,7 +39,7 @@ interface RailRowData {
 /** One partition feeds both the Agents panel and its collapsed-rail badge. */
 export function partitionRailRows(cards: BoardCard[], agents: Map<string, AgentEntry>, dismissed: Record<string, string>) {
   const running: RailRowData[] = [];
-  const blocked: RailRowData[] = [];
+  const needsYou: RailRowData[] = [];
   const review: RailRowData[] = [];
   for (const { card, index, agentId } of linkedRuns(cards)) {
     const agent = agents.get(agentId);
@@ -58,14 +48,15 @@ export function partitionRailRows(cards: BoardCard[], agents: Map<string, AgentE
     if (!lane) continue;
     const row = { agent, card, startedAt: Date.parse(card.runs[index].startedAt), runNumber: index + 1 };
     if (lane === "running") running.push(row);
-    else if (lane === "needsYou") blocked.push(row);
+    else if (lane === "needsYou") needsYou.push(row);
     else review.push(row);
   }
-  return { running, review: [...blocked, ...review] };
+  return { running, needsYou, review };
 }
 
 /** Long enough to see the fill land, short enough to never feel like a wait. */
 const CHECK_HOLD_MS = 320;
+const iconTarget = { width: 44, height: 44, alignItems: "center", justifyContent: "center" } as const;
 
 function railLabel(reason: string | null): string {
   if (reason === "permission") return "Needs you";
@@ -75,7 +66,8 @@ function railLabel(reason: string | null): string {
 
 export function Rail({
   theme,
-  rows: { running, review },
+  initialLane,
+  rows: { running, needsYou, review },
   offline,
   staleSources,
   canStop,
@@ -89,11 +81,9 @@ export function Rail({
   onCompleteManualGate,
   onClearDoneNag,
 }: RailProps) {
-  // A collapsed section keeps its count on the label, so the quiet rail
-  // still answers "is anything running?" at a glance.
-  const [runningOpen, setRunningOpen] = useState(true);
-  const [reviewOpen, setReviewOpen] = useState(true);
-  const finishedCount = review.filter(({ agent }) => agent.attentionReason !== "permission").length;
+  const [runningOpen, setRunningOpen] = useState(initialLane === "running");
+  const [needsOpen, setNeedsOpen] = useState(initialLane === "needsYou");
+  const [reviewOpen, setReviewOpen] = useState(false);
 
   return (
     <View style={{ paddingHorizontal: 12, paddingVertical: 10, gap: 4 }}>
@@ -138,23 +128,20 @@ export function Rail({
       <View style={{ height: 14 }} />
       <SectionHeader
         theme={theme}
-        text="Review"
-        count={review.length + gates.length}
-        open={reviewOpen}
-        onToggle={() => setReviewOpen(!reviewOpen)}
+        text="Needs you"
+        count={needsYou.length + gates.length}
+        open={needsOpen}
+        onToggle={() => setNeedsOpen(!needsOpen)}
       />
       {staleSources.length > 0 ? (
         <Text style={{ color: theme.colors.statusWarning, fontSize: 12 }}>
           {staleSources.join(", ")} review data may be out of date.
         </Text>
       ) : null}
-      {reviewOpen ? (
+      {needsOpen ? (
         <>
           {gates.length > 0 ? (
             <View style={{ gap: 2, paddingTop: 2, paddingBottom: 6 }}>
-              <Text style={{ color: theme.colors.foregroundMuted, fontSize: 10, paddingLeft: 2, letterSpacing: 0.4 }}>
-                WAITING ON YOU
-              </Text>
               {gates.map((gate) => (
                 <GateRow
                   key={gate.id}
@@ -166,18 +153,48 @@ export function Rail({
               ))}
             </View>
           ) : null}
-          {finishedCount > 0 ? (
+          {needsYou.map(({ agent, card, runNumber }) => (
+            <View key={agent.id}>
+              <RailRow
+                theme={theme}
+                card={card}
+                runNumber={runNumber}
+                color={attentionColor(theme, agent.attentionReason)}
+                label="Needs you"
+                onPress={() => onOpenAgent(agent.id)}
+                onOpenCard={() => onOpenCard(card.id)}
+              />
+              {agent.pendingPermissions.length > 0 ? (
+                <PermissionBlock
+                  theme={theme}
+                  request={agent.pendingPermissions[0]}
+                  more={agent.pendingPermissions.length - 1}
+                  onGoAnswer={() => onOpenAgent(agent.id)}
+                />
+              ) : null}
+            </View>
+          ))}
+          {!needsYou.length && !gates.length && !offline ? (
+            <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>Nothing needs you.</Text>
+          ) : null}
+        </>
+      ) : null}
+      <SectionHeader theme={theme} text="Ready for review" count={review.length}
+        open={reviewOpen} onToggle={() => setReviewOpen(!reviewOpen)} />
+      {reviewOpen ? (
+        <>
+          {review.length > 0 ? (
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={`Open review for ${finishedCount} finished runs`}
+              accessibilityLabel={`Open review for ${review.length} finished runs`}
               onPress={onOpenReview}
-              style={{ flexDirection: "row", alignItems: "center", gap: 4, paddingVertical: 6, paddingHorizontal: 4 }}
+              style={{ flexDirection: "row", alignItems: "center", gap: 4, minHeight: 44, paddingHorizontal: 4 }}
             >
-              <Text style={{ color: theme.colors.accent, fontSize: 12, fontWeight: "600" }}>Review {finishedCount}</Text>
+              <Text style={{ color: theme.colors.accent, fontSize: 12, fontWeight: "600" }}>Review {review.length}</Text>
               <Icon name="ChevronRight" size={12} color={theme.colors.accent} />
             </Pressable>
           ) : null}
-          {review.length === 0 && gates.length === 0 && staleSources.length === 0 && !offline ? (
+          {review.length === 0 && !offline ? (
             <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12, paddingLeft: 2, paddingTop: 4 }}>
               Nothing to review.
             </Text>
@@ -192,25 +209,17 @@ export function Rail({
                   label={railLabel(agent.attentionReason)}
                   onPress={() => onOpenAgent(agent.id)}
                   onOpenCard={() => onOpenCard(card.id)}
-                  trailing={agent.attentionReason !== "permission" && (
+                  trailing={
                     <Pressable
                       accessibilityRole="button"
                       accessibilityLabel="Dismiss from board"
                       onPress={() => onDismiss(agent.id, agent.updatedAt)}
-                      hitSlop={6}
+                      style={iconTarget}
                     >
                       <Icon name="X" size={12} color={theme.colors.foregroundMuted} />
                     </Pressable>
-                  )}
+                  }
                 />
-                {agent.attentionReason === "permission" && agent.pendingPermissions.length > 0 ? (
-                  <PermissionBlock
-                    theme={theme}
-                    request={agent.pendingPermissions[0]}
-                    more={agent.pendingPermissions.length - 1}
-                    onGoAnswer={() => onOpenAgent(agent.id)}
-                  />
-                ) : null}
               </View>
             ))
           )}
@@ -241,10 +250,10 @@ function SectionHeader({
       accessibilityLabel={open ? `Collapse ${text}` : `Expand ${text}`}
       onPress={onToggle}
       hitSlop={6}
-      style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingVertical: 2 }}
+      style={{ flexDirection: "row", alignItems: "center", gap: 6, minHeight: 44 }}
     >
       <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11, fontWeight: "600", letterSpacing: 0.4 }}>{text}</Text>
-      {!open && count > 0 ? (
+      {count > 0 ? (
         <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11 }}>{count}</Text>
       ) : null}
       <View style={{ transform: [{ rotate: open ? "0deg" : "180deg" }] }}>
@@ -282,7 +291,7 @@ function RailRow({
   onOpenCard(): void;
 }) {
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={card.runs.length > 1 ? `${card.title}, run ${runNumber}` : card.title} onPress={onPress} hitSlop={4}>
+    <Pressable accessibilityRole="button" accessibilityLabel={card.runs.length > 1 ? `${card.title}, run ${runNumber}` : card.title} onPress={onPress} style={{ minHeight: 44, justifyContent: "center" }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 6, paddingHorizontal: 4 }}>
         {pulse ? (
           <PulseDot color={color} />
@@ -309,7 +318,7 @@ function RailRow({
         {label ? <Text numberOfLines={1} style={{ color, fontSize: 11 }}>{label}</Text> : null}
         {elapsed ? <Text numberOfLines={1} style={{ color: theme.colors.foregroundMuted, fontSize: 11 }}>{elapsed}</Text> : null}
         {trailing}
-        <Pressable accessibilityRole="button" accessibilityLabel="Open card" onPress={onOpenCard} hitSlop={6}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Open card" onPress={onOpenCard} style={iconTarget}>
           <Icon name="ChevronRight" size={12} color={theme.colors.foregroundMuted} />
         </Pressable>
       </View>
@@ -336,7 +345,7 @@ function StopControl({ theme, pending, onStop }: { theme: PluginTheme; pending: 
         setArmed(true);
         setTimeout(() => setArmed(false), 3000);
       }}
-      hitSlop={6}
+      style={iconTarget}
     >
       <Icon name="Square" size={11} color={armed ? theme.colors.statusDanger : theme.colors.foregroundMuted} />
     </Pressable>
@@ -419,7 +428,7 @@ function GateRow({
               });
             }, CHECK_HOLD_MS);
           }}
-          hitSlop={6}
+          style={iconTarget}
         >
           <View
             style={{
@@ -489,7 +498,7 @@ function PermissionBlock({
   onGoAnswer(): void;
 }) {
   return (
-    <Pressable accessibilityRole="button" onPress={onGoAnswer} style={{ paddingLeft: 19, paddingBottom: 8, gap: 4 }}>
+    <Pressable accessibilityRole="button" onPress={onGoAnswer} style={{ minHeight: 44, paddingLeft: 19, paddingBottom: 8, gap: 4 }}>
       <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }} numberOfLines={2}>
         {(request.title ?? request.name ?? "Permission requested") + (more > 0 ? ` · +${more} more` : "")}
       </Text>

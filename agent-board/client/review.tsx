@@ -76,6 +76,8 @@ export function ReviewScreen({ theme, layout, navigation, onOpenBoard }: ReviewS
   const getOutcome = useRpc(reviewOutcomeRpc);
   const toast = useToast();
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [width, setWidth] = useState<number>();
+  const compact = layout.compact || (width !== undefined && width < 720);
   const [compactDetail, setCompactDetail] = useState(false);
   const [pendingHandoff, setPendingHandoff] = useState<PendingHandoff | null>(null);
   // A successful action clears its run immediately; a later updatedAt makes a
@@ -155,7 +157,7 @@ export function ReviewScreen({ theme, layout, navigation, onOpenBoard }: ReviewS
   const offerView = pendingHandoff ? (
     <HandoffOfferView
       theme={theme}
-      compact={layout.compact}
+      compact={compact}
       acceptedCard={pendingHandoff.row.card}
       acceptedAgentId={pendingHandoff.row.agent.id}
       acceptedOutcome={pendingHandoff.outcome}
@@ -191,9 +193,9 @@ export function ReviewScreen({ theme, layout, navigation, onOpenBoard }: ReviewS
     />
   );
 
-  if (layout.compact) {
+  if (compact) {
     return (
-      <View style={{ flex: 1, minHeight: 0, backgroundColor: theme.colors.surface0, padding: 12 }}>
+      <View onLayout={(event) => setWidth(event.nativeEvent.layout.width)} style={{ flex: 1, minHeight: 0, backgroundColor: theme.colors.surface0, padding: 12 }}>
         {offerView ? (
           <>
             {undoBar}
@@ -230,7 +232,7 @@ export function ReviewScreen({ theme, layout, navigation, onOpenBoard }: ReviewS
   }
 
   return (
-    <View style={{ flex: 1, minHeight: 0, backgroundColor: theme.colors.surface0, padding: 16 }}>
+    <View onLayout={(event) => setWidth(event.nativeEvent.layout.width)} style={{ flex: 1, minHeight: 0, backgroundColor: theme.colors.surface0, padding: 16 }}>
       {header}
       {undoBar}
       <View style={{ flex: 1, minHeight: 0, flexDirection: "row" }}>
@@ -433,7 +435,7 @@ function EmptyReview({ theme, onOpenBoard }: { theme: PluginTheme; onOpenBoard()
   return (
     <View style={{ flex: 1, alignItems: "center", justifyContent: "center", gap: 12, padding: 24, backgroundColor: theme.colors.surface0 }}>
       <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13 }}>Nothing to review.</Text>
-      <Pressable accessibilityRole="button" onPress={onOpenBoard} hitSlop={6}>
+      <Pressable accessibilityRole="button" onPress={onOpenBoard} style={{ minHeight: 44, justifyContent: "center" }}>
         <Text style={{ color: theme.colors.accent, fontSize: 12 }}>Back to board</Text>
       </Pressable>
     </View>
@@ -446,7 +448,7 @@ function ReviewHeader({ theme, progress, onOpenBoard }: { theme: PluginTheme; pr
       <Text style={{ color: theme.colors.foreground, fontSize: 15, fontWeight: "600" }}>Review</Text>
       <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>{progress}</Text>
       <View style={{ flex: 1 }} />
-      <Pressable accessibilityRole="button" onPress={onOpenBoard} hitSlop={6}>
+      <Pressable accessibilityRole="button" onPress={onOpenBoard} style={{ minHeight: 44, justifyContent: "center" }}>
         <Text style={{ color: theme.colors.accent, fontSize: 12 }}>Back to board</Text>
       </Pressable>
     </View>
@@ -627,7 +629,7 @@ function DetailPane({
   return (
     <Animated.View style={{ flex: 1, minWidth: 0, minHeight: 0, opacity }}>
       {compact ? (
-        <Pressable accessibilityRole="button" onPress={onShowQueue} hitSlop={6} style={{ alignSelf: "flex-start", paddingBottom: 10 }}>
+        <Pressable accessibilityRole="button" onPress={onShowQueue} hitSlop={6} style={{ alignSelf: "flex-start", minHeight: 44, justifyContent: "center" }}>
           <Text style={{ color: theme.colors.accent, fontSize: 12, fontWeight: "600" }}>Queue</Text>
         </Pressable>
       ) : null}

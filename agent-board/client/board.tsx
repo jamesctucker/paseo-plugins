@@ -25,9 +25,10 @@ import { blockedByLive, handoffReady } from "../shared/depends";
 import { visibleIntegrations } from "../shared/integrations";
 import { useGates } from "./gates";
 import { CardRow } from "./card-row";
-import { UtilityRail, type Channel, type UtilityPanel } from "./dock";
+import { BoardActions, UtilityRail, type Channel, type UtilityPanel } from "./dock";
 import { partitionRailRows, Rail } from "./rail";
 import { BacklogPanel, SidePanel } from "./side-panel";
+import { findIssue, lookupFailure } from "./capture";
 import { QuickAdd } from "./quick-add";
 import { JiraSheet } from "./jira-sheet";
 import { GitHubSheet } from "./github-sheet";
@@ -62,9 +63,9 @@ import {
 export interface BoardScreenProps extends PluginScreenProps {
   onOpenSettings(): void;
   onOpenIntegrations(): void;
-  onOpenCard(cardId: string): void;
+  onOpenCard(cardId: string, action?: "run"): void;
   onOpenReview(): void;
-  onOpenWeekReview(): void;
+  onOpenWeekReview(week: string): void;
 }
 
 /** Past which a slide reads as "a week", in days. */
@@ -84,12 +85,9 @@ export function BoardScreen({ theme, host, layout, navigation, onOpenSettings, o
   const gatesApi = useGates(board, host.id);
   const { undo: archiveUndo, runUndo } = useArchiveUndo(board);
   const today = useToday();
-  const { width } = useWindowDimensions();
-  // The host's compact flag only covers phones; a narrow desktop window hits
-  // the same wall, so the board keeps its own breakpoint. Below it the rail
-  // would eat the whole row (340 + 48 fixed against a flex board column).
+  const window = useWindowDimensions();
+  const [width, setWidth] = useState(window.width);
   const stacked = layout.compact || width < 720;
-  // The supporting panel docks on desktop; compact layouts overlay it instead.
   const panelWidth = Math.max(280, Math.min(340, Math.round(width * 0.28)));
   const [openPanel, setOpenPanel] = useState<UtilityPanel | null>(null);
   const [openChannel, setOpenChannel] = useState<Channel | null>(null);
@@ -101,19 +99,42 @@ export function BoardScreen({ theme, host, layout, navigation, onOpenSettings, o
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   /** Taps toggle selection instead of opening detail (turned on by the toolbar or the first circle). */
   const [selectMode, setSelectMode] = useState(false);
-  /** Monday of the visible week. Null follows today, so the view rolls over on its own. */
-  const [viewWeek, setViewWeek] = useState<string | null>(null);
-  /** The stacked layout's chosen day. Undefined follows today. */
-  const [stripDay, setStripDay] = useState<string | undefined>(undefined);
-  /** The grid's navigation focus. Null follows today. */
-  const [gridDay, setGridDay] = useState<string | null>(null);
+  // One calendar cursor survives pane resizes and keeps the heading and cards together.
+  const [cursor, setCursor] = useState<string | null>(null);
   /** The grid's measured width; 0 until the first layout pass. */
   const [boardWidth, setBoardWidth] = useState(0);
+  const [receipt, setReceipt] = useState<{ id: string; warning?: string } | null>(null);
+  useEffect(() => {
+    if (!receipt) return;
+    const timer = setTimeout(() => setReceipt(null), 8000);
+    return () => clearTimeout(timer);
+  }, [receipt]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [canStop, setCanStop] = useState(false);
   const [stoppingIds, setStoppingIds] = useState<ReadonlySet<string>>(new Set());
+  const dayList = useRef<ScrollView>(null);
+  useEffect(() => {
+    if (stacked && !openPanel && (reorderId || selected.size)) {
+      dayList.current?.scrollTo({ y: 0, animated: false });
+    }
+  }, [stacked, openPanel, reorderId, selected.size]);
   const quickAddInput = useRef<TextInput | null>(null);
+  const [more, setMore] = useState(false);
+  const [composing, setComposing] = useState(false);
+  const captureSheet = stacked && (layout.platform === "ios" || layout.platform === "android");
+  useEffect(() => {
+    if (stacked && composing && !captureSheet) quickAddInput.current?.focus();
+    if (!stacked) setMore(false);
+  }, [stacked, composing, captureSheet]);
+
+  function openComposer() {
+    if (stacked) {
+      setOpenPanel(null);
+      setComposing(true);
+    }
+    if (!stacked || composing) quickAddInput.current?.focus();
+  }
 
   useEffect(() => {
     if (openChannel && !board.values.selectedIntegrations.includes(openChannel)) setOpenChannel(null);
@@ -162,7 +183,7 @@ export function BoardScreen({ theme, host, layout, navigation, onOpenSettings, o
   }
 
   const cards = board.values.cards;
-  const focusToday = board.values.focusToday;
+  const focusToday = board.values.focusToday && !reorderId && selected.size === 0;
   /** Issue keys carrying a note, for the row marker. */
   const noteKeys = useMemo(() => new Set(Object.keys(board.values.cardNotes)), [board.values.cardNotes]);
 
@@ -193,8 +214,8 @@ export function BoardScreen({ theme, host, layout, navigation, onOpenSettings, o
     else toast.show(`Linked to ${card.jiraKey ?? (card.github ? `#${card.github.number}` : card.title)}`, { variant: "success" });
   }
 
-  const week = viewWeek ?? weekStart(today);
-  const focusedDay = gridDay ?? today;
+  const focusedDay = focusToday ? today : cursor ?? today;
+  const week = weekStart(focusedDay);
   const days = useMemo(() => weekDays(week), [week]);
   /** Every live card, whichever column it is in: Agents follows work from any day. */
   const live = useMemo(() => cards.filter((card) => !card.archivedAt), [cards]);
@@ -234,7 +255,7 @@ export function BoardScreen({ theme, host, layout, navigation, onOpenSettings, o
       if (seenNags.current.has(nag.id)) continue;
       seenNags.current.add(nag.id);
       if (nag.kind === "done-nag") {
-        toast.show(`${nag.key} is still ${nag.status} — parked in Waiting on you until it's Done.`);
+        toast.show(`${nag.key} is still ${nag.status} — parked in Needs you until it's Done.`);
       }
     }
   }, [gatesApi.gates, toast]);
@@ -244,12 +265,17 @@ export function BoardScreen({ theme, host, layout, navigation, onOpenSettings, o
   }
 
   /** One task card per (key, title); new siblings land at their group's end. */
-  async function addTaskCard(card: BoardCard, key: string): Promise<boolean> {
-    if (isDuplicate(cards, key, card.title)) {
+  async function capture(card: BoardCard, key?: string, warning?: string): Promise<boolean> {
+    if (key && isDuplicate(cards, key, card.title)) {
       setError(`${key} task "${card.title}" is already on the board`);
       return false;
     }
-    return saveOrExplain((current) => insertAtGroupEnd(current, card));
+    const saved = await saveOrExplain((current) => key ? insertAtGroupEnd(current, card) : [...current, card]);
+    if (saved) {
+      setReceipt({ id: card.id, warning });
+      if (card.day === today) showThisWeek();
+    }
+    return saved;
   }
 
   /**
@@ -261,15 +287,10 @@ export function BoardScreen({ theme, host, layout, navigation, onOpenSettings, o
     change: (cards: BoardCard[]) => BoardCard[],
   ): Promise<boolean> {
     const reason = await board.updateCards(change);
-    if (reason) setError(`Couldn't save — ${reason}`);
+    setError(reason ? `Couldn't save — ${reason}` : null);
     return reason === null;
   }
 
-  /**
-   * New cards carry the day they're destined for: quick-add captures land in
-   * the backlog (null, amendment 2026-11-20) and channel-sheet picks go
-   * straight onto today.
-   */
   function taskCardBase(day: string | null): Pick<BoardCard, "id" | "body" | "day" | "createdAt" | "archivedAt" | "runs"> {
     return {
       id: newCardId(),
@@ -285,12 +306,12 @@ export function BoardScreen({ theme, host, layout, navigation, onOpenSettings, o
     issue: { identifier: string; title: string; status: string; url: string; route?: "rote" | "creative" },
     source: "jira" | "linear",
     day: string | null,
+    task?: string,
   ) {
-    // The sheet's pick is the whole-issue task: its title is the issue's.
     const card: BoardCard = {
       ...taskCardBase(day),
       source,
-      title: issue.title,
+      title: task ?? issue.title,
       issueTitle: issue.title,
       jiraKey: issue.identifier,
       jiraUrl: issue.url,
@@ -298,27 +319,7 @@ export function BoardScreen({ theme, host, layout, navigation, onOpenSettings, o
       // Explicit undefined is not valid JSON across the settings boundary.
       ...(issue.route ? { route: issue.route } : {}),
     };
-    return addTaskCard(card, issue.identifier);
-  }
-
-  /** Quick-add task: the issue is real, the task title is the user's. Lands in the backlog. */
-  async function addTaskFromTracker(
-    issue: { identifier: string; title: string; status: string; url: string; route?: "rote" | "creative" },
-    source: "jira" | "linear",
-    task: string | undefined,
-  ) {
-    if (!task) return addCardFromIssue(issue, source, null);
-    const card: BoardCard = {
-      ...taskCardBase(null),
-      source,
-      title: task,
-      issueTitle: issue.title,
-      jiraKey: issue.identifier,
-      jiraUrl: issue.url,
-      jiraStatus: issue.status,
-      ...(issue.route ? { route: issue.route } : {}),
-    };
-    return addTaskCard(card, issue.identifier);
+    return capture(card, issue.identifier);
   }
 
   async function addCardFromPr(pr: { identifier: string; title: string; url: string }, day: string | null) {
@@ -334,11 +335,13 @@ export function BoardScreen({ theme, host, layout, navigation, onOpenSettings, o
       issueTitle: pr.title,
       github: { repo: ref.repo, number: ref.number },
     };
-    return addTaskCard(card, `${ref.repo}#${ref.number}`);
+    return capture(card, `${ref.repo}#${ref.number}`);
   }
 
-  async function quickAdd(input: string): Promise<boolean> {
+  async function quickAdd(input: string, schedule: boolean): Promise<boolean> {
     const parsed = parseQuickAdd(input);
+    const day = schedule ? today : null;
+    setReceipt(null);
     setBusy(true);
     setError(null);
     try {
@@ -349,66 +352,38 @@ export function BoardScreen({ theme, host, layout, navigation, onOpenSettings, o
           setError(`Couldn't save — ${reason}`);
           return false;
         }
+        toast.show("Reminder added to Needs you");
         return true;
       }
       if (parsed.kind === "jira") {
-        // A bare key could live in either tracker: Jira first, Linear on a
-        // miss (an unconfigured channel throws, which just means no match).
-        let unreachable = false;
-        try {
-          const { items } = await searchIssues({ query: parsed.key });
-          const match = items.find((item) => item.identifier.toUpperCase() === parsed.key.toUpperCase());
-          if (match) return await addTaskFromTracker(match, "jira", parsed.task);
-        } catch {
-          unreachable = true;
+        const found = await findIssue(parsed.key, board.values.selectedIntegrations, { jira: searchIssues, linear: searchLinear });
+        if (found.issue) return await addCardFromIssue(found.issue, found.source, day, parsed.task);
+        if (parsed.task && found.unavailable) {
+          return await capture({
+            ...taskCardBase(day), source: found.source, title: parsed.task, jiraKey: parsed.key,
+          }, parsed.key, found.message);
         }
-        try {
-          const { items: linearItems } = await searchLinear({ query: parsed.key });
-          const linearMatch = linearItems.find((item) => item.identifier.toUpperCase() === parsed.key.toUpperCase());
-          if (linearMatch) return await addTaskFromTracker(linearMatch, "linear", parsed.task);
-        } catch {
-          unreachable = true;
-        }
-        // Task syntax with unreachable trackers still earns a card — the key
-        // and task title are real even if the issue lookup is not. Bare keys
-        // keep the typo guard.
-        if (parsed.task && unreachable) {
-          const card: BoardCard = {
-            ...taskCardBase(null),
-            source: "jira",
-            title: parsed.task,
-            jiraKey: parsed.key,
-          };
-          return await addTaskCard(card, parsed.key);
-        }
-        setError(`No Jira or Linear issue found for ${parsed.key}`);
+        setError(found.message);
         return false;
       }
       if (parsed.kind === "github") {
-        // Enrich the ref with the real PR title when the adapter answers; a
-        // bare ref card is still useful when the channel is not configured.
+        const key = `${parsed.repo}#${parsed.number}`;
+        let title: string | undefined;
+        let warning: string | undefined;
         try {
-          const pr = await getPr({ key: `${parsed.repo}#${parsed.number}` });
-          const card: BoardCard = {
-            ...taskCardBase(null),
-            source: "github",
-            title: parsed.task ?? pr.title,
-            issueTitle: pr.title,
-            github: { repo: parsed.repo, number: parsed.number },
-          };
-          return await addTaskCard(card, `${parsed.repo}#${parsed.number}`);
-        } catch {
-          const card: BoardCard = {
-            ...taskCardBase(null),
-            source: "github",
-            title: parsed.task ?? `${parsed.repo}#${parsed.number}`,
-            github: { repo: parsed.repo, number: parsed.number },
-          };
-          return await addTaskCard(card, `${parsed.repo}#${parsed.number}`);
+          title = (await getPr({ key })).title;
+        } catch (cause) {
+          warning = lookupFailure("GitHub", cause);
         }
+        return await capture({
+          ...taskCardBase(day),
+          source: "github",
+          title: parsed.task ?? title ?? key,
+          ...(title ? { issueTitle: title } : {}),
+          github: { repo: parsed.repo, number: parsed.number },
+        }, key, warning);
       }
-      const card: BoardCard = { ...taskCardBase(null), source: "prompt", title: parsed.title };
-      return await saveOrExplain((current) => [...current, card]);
+      return await capture({ ...taskCardBase(day), source: "prompt", title: parsed.title });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
       return false;
@@ -422,11 +397,16 @@ export function BoardScreen({ theme, host, layout, navigation, onOpenSettings, o
   function dropCard(drop: CardDrop) {
     setReorderId(null);
     endSelection();
-    void saveOrExplain((current) => applyDrop(current, drop));
+    void saveOrExplain((current) => applyDrop(current, drop)).then((saved) => {
+      if (saved && drop.day && stacked) followMove(drop.day);
+    });
   }
 
   /** Pick a card up. A move and a selection are different hands, so one replaces the other. */
   function arm(cardId: string) {
+    if (stacked) setOpenPanel(null);
+    setReceipt(null);
+    if (focusToday) setCursor(null);
     setSelected(new Set());
     setSelectMode(false);
     setReorderId(reorderId === cardId ? null : cardId);
@@ -438,7 +418,9 @@ export function BoardScreen({ theme, host, layout, navigation, onOpenSettings, o
   }
 
   function toggleSelect(cardId: string) {
+    if (focusToday) setCursor(null);
     setReorderId(null);
+    setReceipt(null);
     const next = new Set(selected);
     if (next.has(cardId)) next.delete(cardId);
     else next.add(cardId);
@@ -453,6 +435,11 @@ export function BoardScreen({ theme, host, layout, navigation, onOpenSettings, o
       setReorderId(null);
       setSelectMode(true);
     }
+  }
+
+  function followMove(day: string) {
+    setCursor(day);
+    if (board.values.focusToday && day !== today) changeFocusToday(false);
   }
 
   function movedToast(count: number, day: string | null) {
@@ -472,14 +459,18 @@ export function BoardScreen({ theme, host, layout, navigation, onOpenSettings, o
       if (moving.day === day && rowIndex !== null) {
         void saveOrExplain((current) => placeCard(current, rowsByColumn.get(day) ?? [], moving.id, rowIndex));
       } else {
-        void saveOrExplain((current) => moveCardsToDay(current, new Set([moving.id]), day));
+        void saveOrExplain((current) => moveCardsToDay(current, new Set([moving.id]), day)).then((saved) => {
+          if (saved && day && (stacked || board.values.focusToday)) followMove(day);
+        });
       }
       return;
     }
     if (selected.size === 0) return;
     const moving = selected;
     void saveOrExplain((current) => moveCardsToDay(current, moving, day)).then((saved) => {
-      if (saved) movedToast(moving.size, day);
+      if (!saved) return;
+      if (day && (stacked || board.values.focusToday)) followMove(day);
+      movedToast(moving.size, day);
     });
     endSelection();
   }
@@ -493,12 +484,8 @@ export function BoardScreen({ theme, host, layout, navigation, onOpenSettings, o
     if (reorderId) moveKeysInput.current?.focus();
   }
 
-  /**
-   * Slide what is in hand a fixed number of days: the following day, or
-   * the following week. The view follows a card in hand across the week
-   * boundary; a selection stays put and says where it went instead.
-   */
-  function slide(deltaDays: number) {
+  /** Buttons complete the move. Arrow keys keep the card in hand for repeated nudges. */
+  function slide(deltaDays: number, keepArmed = false) {
     regainMoveKeys();
     const moving = reorderId ? new Set([reorderId]) : selected;
     if (moving.size === 0) return;
@@ -510,9 +497,10 @@ export function BoardScreen({ theme, host, layout, navigation, onOpenSettings, o
     void saveOrExplain((current) => nudgeCards(current, moving, deltaDays, today)).then((saved) => {
       if (!saved) return;
       const away = landed.filter((day) => weekStart(day) !== week);
-      if (reorderId) {
-        setGridDay(landed[0]);
-        if (away.length === landed.length) setViewWeek(weekStart(away[0]));
+      if (reorderId || landed.every((day) => day === landed[0])) {
+        followMove(landed[0]);
+        if (!keepArmed) setReorderId(null);
+        if (!reorderId) endSelection();
         return;
       }
       if (away.length > 0) {
@@ -523,31 +511,18 @@ export function BoardScreen({ theme, host, layout, navigation, onOpenSettings, o
     });
   }
 
-  function navigate(deltaWeeks: number) {
-    regainMoveKeys();
-    const next = addDays(week, deltaWeeks * 7);
-    setViewWeek(next);
-    setGridDay(addDays(focusedDay, deltaWeeks * 7));
-    // The stacked layout keeps its weekday when it flips weeks.
-    setStripDay((current) => (current ? addDays(current, deltaWeeks * 7) : next));
-  }
-
   function navigateDay(deltaDays: number) {
     regainMoveKeys();
-    const next = addDays(stacked ? (stripDay ?? today) : focusedDay, deltaDays);
-    setViewWeek(weekStart(next));
-    setGridDay(next);
-    setStripDay(next);
+    setCursor(addDays(focusedDay, deltaDays));
   }
 
   function showThisWeek() {
     regainMoveKeys();
-    setViewWeek(null);
-    setGridDay(null);
-    setStripDay(undefined);
+    setCursor(null);
   }
 
   function changeFocusToday(value: boolean) {
+    if (value) setCursor(null);
     void board.setFocusToday(value).then((reason) => {
       if (reason) setError(`Couldn't save — ${reason}`);
     });
@@ -561,7 +536,7 @@ export function BoardScreen({ theme, host, layout, navigation, onOpenSettings, o
   function pickStripDay(day: string) {
     // With something in hand the chips are drop targets, not navigation.
     if (inHand) placeAt(day, null);
-    else setStripDay(day);
+    else setCursor(day);
   }
 
   async function handleRollover(choice: "monday" | "backlog" | "leave") {
@@ -587,7 +562,7 @@ export function BoardScreen({ theme, host, layout, navigation, onOpenSettings, o
     }
     if (!reorderId) return;
     if (key === "ArrowLeft" || key === "ArrowRight") {
-      slide(key === "ArrowLeft" ? -1 : 1);
+      slide(key === "ArrowLeft" ? -1 : 1, true);
       return;
     }
     if (key !== "ArrowUp" && key !== "ArrowDown") return;
@@ -629,16 +604,20 @@ export function BoardScreen({ theme, host, layout, navigation, onOpenSettings, o
   /** One card, wherever it renders. What a tap does depends on what is in hand. */
   function renderCard(card: BoardCard, { dense, grouped }: RenderCardOptions) {
     const focus = focusRun(card.runs, agents, board.values.dismissedAttention);
+    const blocked = blockedByLive(card, cards).length > 0;
+    const canRun = !blocked && !selectMode && !reorderId && (!focus || focus.lane === "review");
     return (
       <CardRow
         key={card.id}
         theme={theme}
+        compact={stacked}
         card={card}
         agent={focus?.agent ?? null}
         runStartedAt={focus ? Date.parse(focus.run.startedAt) : null}
         prSignal={hostPrSignal(card)}
         hasNote={noteKeys.has(noteKey(card))}
-        blocked={blockedByLive(card, cards).length > 0}
+        blocked={blocked}
+        onRun={canRun ? () => onOpenCard(card.id, "run") : undefined}
         handoff={handoffReady(card, cards)}
         active={reorderId === card.id}
         selected={selected.has(card.id)}
@@ -674,7 +653,7 @@ export function BoardScreen({ theme, host, layout, navigation, onOpenSettings, o
   }
 
   const selectButton = (
-    <ToolbarButton theme={theme} label={selectMode ? "Stop selecting" : "Select cards"} onPress={toggleSelectMode}>
+    <ToolbarButton compact={stacked} theme={theme} label={selectMode ? "Stop selecting" : "Select cards"} onPress={toggleSelectMode}>
       <Icon
         name="ListChecks"
         size={13}
@@ -699,6 +678,7 @@ export function BoardScreen({ theme, host, layout, navigation, onOpenSettings, o
       {archiveUndo ? <ArchiveUndoBar theme={theme} undo={archiveUndo} onUndo={runUndo} /> : null}
       {movingCard ? (
         <MoveBar
+          compact={stacked}
           theme={theme}
           message={`Moving “${movingCard.title}”`}
           hint={stacked ? "Tap a day to place it." : "Tap a day to place it · ← → slide a day · ↑ ↓ reorder · Esc puts it down"}
@@ -709,6 +689,7 @@ export function BoardScreen({ theme, host, layout, navigation, onOpenSettings, o
       ) : null}
       {selected.size > 0 ? (
         <MoveBar
+          compact={stacked}
           theme={theme}
           message={`${selected.size} selected`}
           hint={stacked ? "Tap a day to move them." : "Tap a day to move them all."}
@@ -740,24 +721,50 @@ export function BoardScreen({ theme, host, layout, navigation, onOpenSettings, o
         if (first) setOpenChannel(first.id);
         else onOpenIntegrations();
       }}
-      onNewPrompt={() => quickAddInput.current?.focus()}
+      onNewPrompt={openComposer}
     />
   );
 
+  const captured = receipt && cards.find((card) => card.id === receipt.id && !card.archivedAt);
+  async function scheduleCapture() {
+    if (!captured || busy) return;
+    setBusy(true);
+    setError(null);
+    const saved = await saveOrExplain((current) => moveCardsToDay(current, new Set([captured.id]), today));
+    setBusy(false);
+    if (saved) {
+      showThisWeek();
+      setReceipt({ id: captured.id, warning: receipt?.warning });
+    }
+  }
+
   const quickAddField = (
     <QuickAdd
+      key="capture"
       theme={theme}
       compact={stacked}
       busy={busy}
       error={error}
       onSubmit={quickAdd}
+      destination={captured ? (captured.day === today ? "Today" : captured.day ? dayLabel(captured.day) : "Backlog") : null}
+      warning={receipt?.warning}
+      onSchedule={captured && !captured.day ? scheduleCapture : undefined}
+      onOpenIntegrations={onOpenIntegrations}
       onOpenSettings={onOpenSettings}
+      sheet={captureSheet}
+      collapsed={stacked && !composing}
+      onClose={() => {
+        quickAddInput.current?.blur();
+        setComposing(false);
+      }}
       inputRef={quickAddInput}
     />
   );
 
-  const rail = (
+  const rail = openPanel && openPanel !== "backlog" ? (
     <Rail
+      key={openPanel}
+      initialLane={openPanel}
       theme={theme}
       rows={railRows}
       offline={offline}
@@ -778,7 +785,7 @@ export function BoardScreen({ theme, host, layout, navigation, onOpenSettings, o
       }
       onClearDoneNag={(key) => void board.clearDoneNag(key).then((reason) => reason && setError(`Couldn't save — ${reason}`))}
     />
-  );
+  ) : null;
 
   const sheets = (
     <>
@@ -814,23 +821,37 @@ export function BoardScreen({ theme, host, layout, navigation, onOpenSettings, o
       theme={theme}
       week={week}
       today={today}
-      focusedDay={stacked ? (stripDay ?? today) : focusedDay}
+      focusedDay={focusedDay}
+      compact={stacked}
       focusToday={focusToday}
       prevCount={prevWeekCount}
       nextCount={nextWeekCount}
       onFocusTodayChange={changeFocusToday}
-      onNavigate={navigate}
+      onNavigate={(weeks) => navigateDay(weeks * WEEK_SLIDE)}
       onNavigateDay={navigateDay}
       onThisWeek={showThisWeek}
-      trailing={
+      trailing={stacked ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={selectMode ? "Stop selecting" : "More board actions"}
+          onPress={selectMode ? toggleSelectMode : () => setMore(true)}
+          style={{ minWidth: 44, minHeight: 44, alignItems: "center", justifyContent: "center" }}
+        >
+          {selectMode ? (
+            <Text style={{ color: theme.colors.foreground, fontWeight: "600" }}>Done</Text>
+          ) : (
+            <Icon name="Ellipsis" size={21} color={theme.colors.foreground} />
+          )}
+        </Pressable>
+      ) : (
         <>
-          <ToolbarButton theme={theme} label="Open week review" onPress={onOpenWeekReview}>
+          <ToolbarButton compact={stacked} theme={theme} label="Open week review" onPress={() => onOpenWeekReview(week)}>
             <Icon name="CalendarDays" size={13} color={theme.colors.foregroundMuted} />
             <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11 }}>Week review</Text>
           </ToolbarButton>
           {selectButton}
         </>
-      }
+      )}
     />
   );
 
@@ -843,11 +864,9 @@ export function BoardScreen({ theme, host, layout, navigation, onOpenSettings, o
               top: 0,
               bottom: 0,
               left: 0,
-              right: 48,
+              right: 0,
               zIndex: 20,
               backgroundColor: theme.colors.surface0,
-              borderLeftWidth: 1,
-              borderLeftColor: theme.colors.border,
             }
           : { width: panelWidth, borderLeftWidth: 1, borderLeftColor: theme.colors.border }
       }
@@ -862,12 +881,12 @@ export function BoardScreen({ theme, host, layout, navigation, onOpenSettings, o
           onOpenCard={onOpenCard}
           onDrop={() => placeAt(null, null)}
           onClose={() => setOpenPanel(null)}
+          selectedCount={stacked ? selected.size : 0}
         />
       ) : (
         <SidePanel
           theme={theme}
           title="Agents"
-          subtitle={`${railRows.running.length} running · ${railRows.review.length + gatesApi.gates.length} to review`}
           onClose={() => setOpenPanel(null)}
         >
           <ScrollView style={{ flex: 1 }}>{rail}</ScrollView>
@@ -879,12 +898,15 @@ export function BoardScreen({ theme, host, layout, navigation, onOpenSettings, o
   const utilityRail = (
     <UtilityRail
       theme={theme}
+      onAdd={stacked ? openComposer : undefined}
       activePanel={openPanel}
       activeChannel={openChannel}
       integrations={addedChannels}
       backlogCount={backlog.length}
       runningCount={railRows.running.length}
-      reviewCount={railRows.review.length + gatesApi.gates.length}
+      needsCount={railRows.needsYou.length + gatesApi.gates.length}
+      reviewCount={railRows.review.length}
+      onOpenReview={onOpenReview}
       onOpenPanel={togglePanel}
       onOpenChannel={(channel) => setOpenChannel(openChannel === channel ? null : channel)}
       onOpenIntegrations={onOpenIntegrations}
@@ -892,53 +914,72 @@ export function BoardScreen({ theme, host, layout, navigation, onOpenSettings, o
   );
 
   if (stacked) {
-    const shownDay = focusToday ? today : (stripDay ?? today);
-    const shownLive = focusToday ? columnCards(cards, today) : (byDay.get(shownDay) ?? []);
-    const shownDone = focusToday ? doneOn(cards, today) : (doneByDay.get(shownDay) ?? []);
+    const shownLive = byDay.get(focusedDay) ?? [];
+    const shownDone = doneByDay.get(focusedDay) ?? [];
     return (
-      <DragSurface theme={theme} onDrop={dropCard}>
+      <DragSurface theme={theme} onDrop={dropCard} onWidth={setWidth}>
         <View style={{ flex: 1, minWidth: 0 }}>
-          <DragScrollView axis="grid" style={{ flex: 1 }} contentContainerStyle={{ flexGrow: 1, paddingBottom: 8 }}>
-            {toolbar}
-            {notices}
-            {firstRun ? (
-              emptyBoard
-            ) : (
-              <>
-                {focusToday ? null : <DayStrip theme={theme} week={week} today={today} selected={shownDay} onSelect={pickStripDay} />}
-                <ColumnHeading
-                  theme={theme}
-                  title={shownDay === today ? "Today" : dayLabel(shownDay)}
-                  subtitle={shownDay === today ? dayLabel(today) : null}
-                  done={shownDone.length}
-                />
-                <ColumnBody
-                  theme={theme}
-                  day={shownDay}
-                  live={shownLive}
-                  done={shownDone}
-                  dense={false}
-                  droppable={inHand}
-                  cleared={shownDay === today && shownLive.length === 0 && shownDone.length > 0 ? { done: shownDone.length } : null}
-                  renderCard={renderCard}
-                  onArchiveAll={archiveGroup}
-                  onOpenCard={onOpenCard}
-                  onDrop={(day) => placeAt(day, null)}
-                />
-              </>
-            )}
-          </DragScrollView>
+          <View style={{ flex: 1, minHeight: 0 }}>
+            <DragScrollView
+              axis="grid"
+              scroller={dayList}
+              importantForAccessibility={openPanel ? "no-hide-descendants" : "auto"}
+              accessibilityElementsHidden={!!openPanel}
+              keyboardShouldPersistTaps="handled"
+              style={{ flex: 1 }}
+              contentContainerStyle={{ flexGrow: 1, paddingBottom: 8 }}
+            >
+              {toolbar}
+              {notices}
+              {firstRun ? (
+                emptyBoard
+              ) : (
+                <>
+                  {focusToday ? null : <DayStrip theme={theme} week={week} today={today} selected={focusedDay} onSelect={pickStripDay} />}
+                  <ColumnHeading
+                    theme={theme}
+                    title={focusToday ? "Today" : dayLabel(focusedDay)}
+                    subtitle={`${shownLive.length} open`}
+                    done={shownDone.length}
+                  />
+                  <ColumnBody
+                    theme={theme}
+                    day={focusedDay}
+                    live={shownLive}
+                    done={shownDone}
+                    dense={false}
+                    droppable={inHand}
+                    cleared={focusedDay === today && shownLive.length === 0 && shownDone.length > 0 ? { done: shownDone.length } : null}
+                    renderCard={renderCard}
+                    onArchiveAll={archiveGroup}
+                    onOpenCard={onOpenCard}
+                    onDrop={(day) => placeAt(day, null)}
+                  />
+                </>
+              )}
+            </DragScrollView>
+            {supportingPanel}
+          </View>
           {quickAddField}
+          {!composing ? utilityRail : null}
         </View>
-        {supportingPanel}
-        {utilityRail}
+        <BoardActions
+          theme={theme}
+          open={more}
+          onOpenChange={setMore}
+          integrations={addedChannels}
+          onToggleSelect={toggleSelectMode}
+          onWeekReview={() => onOpenWeekReview(week)}
+          onChannel={setOpenChannel}
+          onIntegrations={onOpenIntegrations}
+        />
         {sheets}
       </DragSurface>
     );
   }
 
   return (
-    <DragSurface theme={theme} onDrop={dropCard}>
+    <DragSurface theme={theme} onDrop={dropCard} onWidth={setWidth}>
       {/* minWidth: 0 so a narrow window shrinks this column instead of its
           children overflowing into the rail. */}
       <View style={{ flex: 1, minWidth: 0 }} onLayout={(event) => setBoardWidth(event.nativeEvent.layout.width)}>
@@ -958,7 +999,7 @@ export function BoardScreen({ theme, host, layout, navigation, onOpenSettings, o
             available={Math.max(boardWidth - 8, 0)}
             focusedDay={focusedDay}
             droppable={inHand}
-            onFocusDay={setGridDay}
+            onFocusDay={setCursor}
             renderCard={renderCard}
             onArchiveAll={archiveGroup}
             onOpenCard={onOpenCard}

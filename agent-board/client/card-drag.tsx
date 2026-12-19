@@ -182,7 +182,8 @@ export function useCardDrag() {
   return drag;
 }
 
-export function DragSurface({ theme, children, onDrop }: {
+export function DragSurface({ theme, children, onDrop, onWidth }: {
+  onWidth(width: number): void;
   theme: PluginTheme;
   children: ReactNode;
   onDrop(drop: CardDrop): void;
@@ -194,7 +195,7 @@ export function DragSurface({ theme, children, onDrop }: {
   const boardRef = useMemo(() => drag.register({ kind: "board" }), [drag]);
   return (
     <DragContext.Provider value={drag}>
-      <View ref={boardRef} collapsable={false}
+      <View ref={boardRef} collapsable={false} onLayout={(event) => onWidth(event.nativeEvent.layout.width)}
         style={{ flex: 1, backgroundColor: theme.colors.surface0, flexDirection: "row", overflow: "hidden" }}>
         {children}
         {preview ? <DragPreview theme={theme} preview={preview} /> : null}
@@ -236,14 +237,14 @@ function DragPreview({ theme, preview }: { theme: PluginTheme; preview: Preview 
   );
 }
 
-export function CardGrip({ theme, card, onPress }: { theme: PluginTheme; card: BoardCard; onPress(): void }) {
+export function CardGrip({ theme, card, onPress, compact }: { compact: boolean; theme: PluginTheme; card: BoardCard; onPress(): void }) {
   const drag = useCardDrag();
   // Reserve touch gestures on the handle only. The rest of the card still scrolls.
   const style = { marginVertical: -5, marginHorizontal: -4, touchAction: "none" };
   return (
     <View {...drag.grip(card, onPress)} style={style}>
       <Pressable accessibilityRole="button" accessibilityLabel="Reorder card" accessibilityHint="Drag or press to pick up"
-        onPress={() => { if (!drag.consumed()) onPress(); }} style={{ padding: 5 }}>
+        onPress={() => { if (!drag.consumed()) onPress(); }} style={compact ? { width: 44, height: 44, justifyContent: "center", alignItems: "center" } : { padding: 5 }}>
         <Icon name="GripVertical" size={15} color={theme.colors.foregroundMuted} />
       </Pressable>
     </View>

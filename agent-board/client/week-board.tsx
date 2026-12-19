@@ -35,11 +35,13 @@ const DONE_PREVIEW = 6;
 const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
 export function ToolbarButton({
+  compact,
   theme,
   label,
   onPress,
   children,
 }: {
+  compact: boolean;
   theme: PluginTheme;
   label: string;
   onPress(): void;
@@ -55,7 +57,10 @@ export function ToolbarButton({
         flexDirection: "row",
         alignItems: "center",
         gap: 3,
-        paddingHorizontal: 7,
+        justifyContent: "center",
+        minWidth: compact ? 44 : undefined,
+        minHeight: compact ? 44 : undefined,
+        paddingHorizontal: compact ? 4 : 7,
         paddingVertical: 4,
         borderRadius: 7,
         backgroundColor: pressed ? theme.colors.surface2 : theme.colors.surface1,
@@ -73,6 +78,7 @@ export function ToolbarButton({
  * holds live cards, because a week you cannot see should not look empty.
  */
 export function WeekToolbar({
+  compact,
   theme,
   week,
   today,
@@ -86,6 +92,7 @@ export function WeekToolbar({
   onNavigateDay,
   onThisWeek,
 }: {
+  compact: boolean;
   theme: PluginTheme;
   week: string;
   today: string;
@@ -100,6 +107,32 @@ export function WeekToolbar({
   onThisWeek(): void;
 }) {
   const current = weekStart(today) === week;
+  if (compact) {
+    const target = { minWidth: 44, minHeight: 44, alignItems: "center", justifyContent: "center" } as const;
+    return (
+      <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: 6, paddingVertical: 4 }}>
+        {focusToday ? (
+          <Text style={{ flex: 1, color: theme.colors.foreground, fontSize: 16, fontWeight: "600", paddingLeft: 8 }}>{dayLabel(today)}</Text>
+        ) : (
+          <>
+            <Pressable accessibilityRole="button" accessibilityLabel="Go to previous week" style={target} onPress={() => onNavigate(-1)}>
+              <Icon name="ChevronLeft" size={18} color={theme.colors.foreground} />
+            </Pressable>
+            <Text style={{ fontSize: 16, color: theme.colors.foreground, fontWeight: "600", textAlign: "center", flexShrink: 1 }}>{formatWeekRange(week)}</Text>
+            <Pressable accessibilityRole="button" accessibilityLabel="Go to next week" style={target} onPress={() => onNavigate(1)}>
+              <Icon name="ChevronRight" size={18} color={theme.colors.foreground} />
+            </Pressable>
+            <View style={{ flex: 1 }} />
+          </>
+        )}
+        <Pressable accessibilityRole="button" accessibilityLabel={focusToday ? "Week" : "Today"}
+          style={{ ...target, paddingHorizontal: 8 }} onPress={() => onFocusTodayChange(!focusToday)}>
+          <Text style={{ fontSize: 14, color: theme.colors.foreground, fontWeight: "500" }}>{focusToday ? "Week" : "Today"}</Text>
+        </Pressable>
+        {trailing}
+      </View>
+    );
+  }
   return (
     <View
       style={{
@@ -108,6 +141,7 @@ export function WeekToolbar({
         flexWrap: "wrap",
         gap: 8,
         paddingHorizontal: 12,
+        justifyContent: "space-between",
         paddingTop: 8,
         paddingBottom: 6,
       }}
@@ -118,24 +152,24 @@ export function WeekToolbar({
           <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>{dayLabel(today)}</Text>
         </>
       ) : (
-        <>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           {/* "Go to" keeps the nav arrows' names clear of the MoveBar's slide
               actions, which are also "Next week" while a move is armed. */}
-          <ToolbarButton theme={theme} label="Go to previous week" onPress={() => onNavigate(-1)}>
+          <ToolbarButton compact={compact} theme={theme} label="Go to previous week" onPress={() => onNavigate(-1)}>
             <Icon name="ChevronsLeft" size={14} color={theme.colors.foreground} />
             {prevCount > 0 ? <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11 }}>{prevCount}</Text> : null}
           </ToolbarButton>
-          <ToolbarButton theme={theme} label="Go to previous day" onPress={() => onNavigateDay(-1)}>
+          <ToolbarButton compact={compact} theme={theme} label="Go to previous day" onPress={() => onNavigateDay(-1)}>
             <Icon name="ChevronLeft" size={14} color={theme.colors.foreground} />
           </ToolbarButton>
-          <Text style={{ color: theme.colors.foreground, fontSize: 13, fontWeight: "600" }}>
+          <Text style={{ textAlign: "center", color: theme.colors.foreground, fontSize: 13, fontWeight: "600" }}>
             {current ? "This week" : formatWeekRange(week)}
           </Text>
           {current ? <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>{formatWeekRange(week)}</Text> : null}
-          <ToolbarButton theme={theme} label="Go to next day" onPress={() => onNavigateDay(1)}>
+          <ToolbarButton compact={compact} theme={theme} label="Go to next day" onPress={() => onNavigateDay(1)}>
             <Icon name="ChevronRight" size={14} color={theme.colors.foreground} />
           </ToolbarButton>
-          <ToolbarButton theme={theme} label="Go to next week" onPress={() => onNavigate(1)}>
+          <ToolbarButton compact={compact} theme={theme} label="Go to next week" onPress={() => onNavigate(1)}>
             {nextCount > 0 ? <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11 }}>{nextCount}</Text> : null}
             <Icon name="ChevronsRight" size={14} color={theme.colors.foreground} />
           </ToolbarButton>
@@ -144,7 +178,7 @@ export function WeekToolbar({
               <Text style={{ color: theme.colors.accent, fontSize: 12, fontWeight: "600" }}>Today</Text>
             </Pressable>
           ) : null}
-        </>
+        </View>
       )}
       <View style={{ flex: 1 }} />
       <View
@@ -170,6 +204,7 @@ export function WeekToolbar({
               accessibilityState={{ selected }}
               onPress={() => onFocusTodayChange(value)}
               style={{
+                justifyContent: "center",
                 paddingHorizontal: 10,
                 paddingVertical: 4,
                 borderLeftWidth: index === 0 ? 0 : 1,
@@ -196,6 +231,7 @@ export function WeekToolbar({
  * second gesture.
  */
 export function MoveBar({
+  compact,
   theme,
   message,
   hint,
@@ -203,6 +239,7 @@ export function MoveBar({
   onCancel,
   cancelLabel,
 }: {
+  compact: boolean;
   theme: PluginTheme;
   message: string;
   /** How to place by hand; differs between the grid and the chip strip. */
@@ -228,7 +265,7 @@ export function MoveBar({
         gap: 8,
       }}
     >
-      <Text style={{ color: theme.colors.foreground, fontSize: 12, fontWeight: "600" }} numberOfLines={1}>
+      <Text style={{ maxWidth: "100%", color: theme.colors.foreground, fontSize: 12, fontWeight: "600" }} numberOfLines={1}>
         {message}
       </Text>
       <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11, flexShrink: 1 }} numberOfLines={1}>
@@ -240,12 +277,12 @@ export function MoveBar({
           accessibilityRole="button"
           accessibilityLabel={action.label}
           onPress={action.onPress}
-          style={{ backgroundColor: theme.colors.accent, borderRadius: 6, paddingHorizontal: 9, paddingVertical: 3 }}
+          style={{ minHeight: compact ? 44 : undefined, justifyContent: "center", backgroundColor: theme.colors.accent, borderRadius: 6, paddingHorizontal: 9, paddingVertical: 3 }}
         >
           <Text style={{ color: theme.colors.accentForeground, fontSize: 12, fontWeight: "600" }}>{action.label}</Text>
         </Pressable>
       ))}
-      <Pressable accessibilityRole="button" accessibilityLabel={cancelLabel} onPress={onCancel} hitSlop={6}>
+      <Pressable accessibilityRole="button" accessibilityLabel={cancelLabel} onPress={onCancel} style={{ minHeight: compact ? 44 : undefined, minWidth: 44, justifyContent: "center" }}>
         <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>{cancelLabel}</Text>
       </Pressable>
     </View>
@@ -341,7 +378,7 @@ function MovePrompt({
           accessibilityRole="button"
           accessibilityLabel={primaryAccessibilityLabel}
           onPress={onPrimary}
-          style={{ backgroundColor: theme.colors.accent, borderRadius: 8, paddingHorizontal: 12, paddingVertical: 5 }}
+          style={{ minHeight: 44, justifyContent: "center", backgroundColor: theme.colors.accent, borderRadius: 8, paddingHorizontal: 12, paddingVertical: 5 }}
         >
           <Text style={{ color: theme.colors.accentForeground, fontSize: 12, fontWeight: "600" }}>{primaryLabel}</Text>
         </Pressable>
@@ -349,7 +386,7 @@ function MovePrompt({
           accessibilityRole="button"
           accessibilityLabel="Move the unfinished cards to the backlog"
           onPress={onBacklog}
-          style={{ backgroundColor: theme.colors.surface2, borderRadius: 8, paddingHorizontal: 12, paddingVertical: 5 }}
+          style={{ minHeight: 44, justifyContent: "center", backgroundColor: theme.colors.surface2, borderRadius: 8, paddingHorizontal: 12, paddingVertical: 5 }}
         >
           <Text style={{ color: theme.colors.foreground, fontSize: 12, fontWeight: "600" }}>To backlog</Text>
         </Pressable>
@@ -357,7 +394,7 @@ function MovePrompt({
           accessibilityRole="button"
           accessibilityLabel="Leave the cards on their days"
           onPress={onLeave}
-          style={{ paddingVertical: 5, paddingHorizontal: 4 }}
+          style={{ minHeight: 44, justifyContent: "center", paddingVertical: 5, paddingHorizontal: 4 }}
         >
           <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>Leave them</Text>
         </Pressable>
@@ -380,15 +417,24 @@ export function DayStrip({
   selected: string;
   onSelect(day: string): void;
 }) {
+  const strip = useRef<ScrollView>(null);
+  const [width, setWidth] = useState(0);
+  const chipWidth = Math.max(44, Math.floor((width - 12) / 7));
+  useEffect(() => {
+    const index = weekDays(week).indexOf(selected);
+    strip.current?.scrollTo({ x: Math.max(0, (index + 0.5) * (chipWidth + 2) - width / 2), animated: false });
+  }, [week, selected, chipWidth, width]);
   return (
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0 }}>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 12, paddingVertical: 4 }}>
+    <ScrollView ref={strip} horizontal onLayout={(event) => setWidth(event.nativeEvent.layout.width)}
+      showsHorizontalScrollIndicator={false} style={{ flexGrow: 0 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 2, paddingVertical: 4 }}>
         {weekDays(week).map((day, index) => (
           <StripChip
+            width={chipWidth}
             key={day}
             day={day}
             theme={theme}
-            label={day === today ? "Today" : WEEKDAYS[index]}
+            label={WEEKDAYS[index]}
             aside={day.slice(8)}
             isToday={day === today}
             isSelected={selected === day}
@@ -401,6 +447,7 @@ export function DayStrip({
 }
 
 function StripChip({
+  width,
   day,
   theme,
   label,
@@ -412,7 +459,7 @@ function StripChip({
   theme: PluginTheme;
   label: string;
   day: string;
-  /** A second quiet token: the date for a day, the parked count for the backlog. */
+  width: number;
   aside: string | null;
   isSelected: boolean;
   isToday?: boolean;
@@ -425,18 +472,19 @@ function StripChip({
       accessibilityRole="button"
       ref={drag.register({ kind: "shortcut", day })}
       accessibilityState={{ selected: isSelected }}
-      accessibilityLabel={aside ? `${label} ${aside}` : label}
+      accessibilityLabel={aside ? `${isToday ? "Today" : label} ${aside}` : label}
       onPress={onPress}
       style={{
-        flexDirection: "row",
-        alignItems: "baseline",
-        gap: 4,
-        paddingHorizontal: 9,
-        paddingVertical: 5,
+        width,
+        minHeight: 48,
+        justifyContent: "center",
+        alignItems: "center",
+        gap: 2,
+        paddingVertical: 4,
         borderRadius: 8,
         borderWidth: 1,
-        borderColor: isSelected || isToday ? theme.colors.accent : theme.colors.border,
-        backgroundColor: isSelected ? theme.colors.accent : theme.colors.surface1,
+        borderColor: isSelected || isToday ? theme.colors.accent : "transparent",
+        backgroundColor: isSelected ? theme.colors.accent : "transparent",
       }}
     >
       <Text style={{ color: textColor, fontSize: 12, fontWeight: "600" }}>{label}</Text>
@@ -900,7 +948,7 @@ export function EmptyBoard({
     <View style={{ padding: 24, gap: 8 }}>
       <Text style={{ color: theme.colors.foreground, fontSize: 16, fontWeight: "600" }}>What's this week?</Text>
       <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>
-        Capture below and it lands in the Backlog. Then pick a card up (long-press, or the grip on hover) and tap a day.
+        Save a task to Backlog or choose Today as you type. To reschedule, tap the grip and choose a day.
       </Text>
       <EmptyDiagram theme={theme} />
       <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 8, paddingTop: 4 }}>
@@ -908,7 +956,7 @@ export function EmptyBoard({
           accessibilityRole="button"
           accessibilityLabel={channelName ? `Add from ${channelName}` : "Choose integrations"}
           onPress={onAddFromChannel}
-          style={{ backgroundColor: theme.colors.accent, borderRadius: 8, paddingHorizontal: 12, paddingVertical: 6 }}
+          style={{ minHeight: 44, justifyContent: "center", backgroundColor: theme.colors.accent, borderRadius: 8, paddingHorizontal: 12, paddingVertical: 6 }}
         >
           <Text style={{ color: theme.colors.accentForeground, fontSize: 12, fontWeight: "600" }}>
             {channelName ? `Add from ${channelName}` : "Choose integrations"}
@@ -918,7 +966,7 @@ export function EmptyBoard({
           accessibilityRole="button"
           accessibilityLabel="New prompt card"
           onPress={onNewPrompt}
-          style={{ paddingVertical: 6, paddingHorizontal: 8 }}
+          style={{ minHeight: 44, justifyContent: "center", paddingVertical: 6, paddingHorizontal: 8 }}
         >
           <Text style={{ color: theme.colors.accent, fontSize: 12, fontWeight: "600" }}>New prompt card</Text>
         </Pressable>
