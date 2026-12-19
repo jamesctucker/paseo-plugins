@@ -3,6 +3,7 @@ import { settingsRpc } from "@getpaseo/plugin";
 import { usePaseo, useRpc, useSettings } from "@getpaseo/plugin/client";
 import type { SettingsState } from "@getpaseo/plugin/client";
 import { boardDoc, type BoardCard, type BoardValues } from "../shared/settings";
+import { importItems, type ImportDraft } from "../shared/imports";
 import { localDay } from "../shared/day";
 import { carryForward, rollover, weekStart } from "../shared/week";
 import { declineKey } from "../shared/links";
@@ -40,6 +41,9 @@ export interface BoardDoc {
    * than once) and should key on card ids, not closure state.
    */
   updateCards(transform: (cards: BoardCard[]) => BoardCard[]): Promise<string | null>;
+  importItems(items: ImportDraft[]): Promise<string | null>;
+  saveProjectFolder(workspaceId: string, folder: string): Promise<string | null>;
+  saveReminderLists(ids: string[]): Promise<string | null>;
   setFocusToday(value: boolean): Promise<string | null>;
   setIntegrationSelected(id: IntegrationId, added: boolean): Promise<string | null>;
   /** Answer the weekly rollover; null when saved, the host's rejection reason otherwise. */
@@ -295,6 +299,9 @@ export function useBoardDoc(): BoardDoc {
     saveValues,
     saveCards,
     updateCards,
+    importItems: items => mutate(current => importItems(current, items)),
+    saveProjectFolder: (workspaceId, folder) => mutate(current => ({ ...current, projectFolder: { workspaceId, folder } })),
+    saveReminderLists: reminderLists => mutate(current => ({ ...current, reminderLists })),
     setFocusToday,
     setIntegrationSelected,
     answerRollover,

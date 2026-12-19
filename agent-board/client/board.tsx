@@ -1,3 +1,5 @@
+import { ProjectsSheet } from "./projects-sheet";
+import { RemindersSheet } from "./reminders-sheet";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, ScrollView, Text, TextInput, View, useWindowDimensions, type NativeSyntheticEvent, type TextInputKeyPressEventData } from "react-native";
 import type { PluginScreenProps } from "@getpaseo/plugin/client";
@@ -787,8 +789,19 @@ export function BoardScreen({ theme, host, layout, navigation, onOpenSettings, o
     />
   ) : null;
 
+  function imported(target?: string) {
+    if (target) toast.show("Project context attached", { variant: "success" });
+    else setOpenPanel("backlog");
+  }
+
   const sheets = (
     <>
+      {openChannel === "markdown" && board.values.selectedIntegrations.includes(openChannel) && (
+        <ProjectsSheet onImported={imported} board={board} theme={theme} onClose={() => setOpenChannel(null)} onOpenCard={onOpenCard} />
+      )}
+      {openChannel === "reminders" && board.values.selectedIntegrations.includes(openChannel) && (
+        <RemindersSheet onImported={imported} board={board} theme={theme} onClose={() => setOpenChannel(null)} onOpenCard={onOpenCard} />
+      )}
       <JiraSheet
         theme={theme}
         open={openChannel === "jira"}

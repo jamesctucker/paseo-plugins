@@ -1,3 +1,6 @@
+import { readProjects } from "./server/projects";
+import { projectsRpc, remindersRpc } from "./shared/capture-rpc";
+import { readReminders } from "./server/reminders";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { boardDoc, githubConfigDoc, jiraConfigDoc, linearConfigDoc } from "./shared/settings";
 import {
@@ -31,6 +34,12 @@ export default function contribute(server: PluginServerContext) {
   const githubConfig = server.registerSettings(protectedDoc(vault, githubConfigDoc));
   const linearConfig = server.registerSettings(protectedDoc(vault, linearConfigDoc));
   const board = server.registerSettings(boardDoc);
+
+  const captureStore = settingsStore(board);
+  server.handle(projectsRpc, async (input, { paseo }) => readProjects(await captureStore.readConfig(), input, paseo));
+  server.handle(remindersRpc, async ({ setup, authorize }) =>
+    readReminders(await captureStore.readConfig(), setup, undefined, process.platform, authorize),
+  );
 
   const handlers = createHandlers(
     settingsStore(jiraConfig), settingsStore(githubConfig), settingsStore(linearConfig), settingsStore(board), vault,

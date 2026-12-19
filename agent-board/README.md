@@ -15,7 +15,7 @@ bullet journal; it never replaces the tracker or the plan.
   double arrows flip weeks and count neighboring live cards. Today is underlined, and each day
   carries a struck-through foot of what finished there.
 - **Quick capture** saves to Backlog with Enter. Choose **Today** while typing or
-  **Move to Today** immediately after saving. Channel picks go straight to Today.
+  **Move to Today** immediately after saving. Tracker picks go straight to Today. Reminders and Markdown captures go to Backlog.
 - **Run** opens the editable launch form from a card's play button. Blocked cards
   show their dependencies in detail. Starting an agent still requires confirmation in the form.
 - **Drag the grip** beside a card's source to reorder it or move it to another day or Backlog.
@@ -117,10 +117,43 @@ paseo plugin install /absolute/path/to/paseo-plugins/agent-board
 Open **… → Integrations** on mobile, **Apps** on desktop or **Manage Agent Board integrations** in the Command Center
 and choose **Add** for each service you want to use. Fresh boards start with none added; updating
 an existing board preserves its previous Jira, GitHub, and Linear channels. **Remove** hides the
-channel and stops its tracker reads without deleting credentials or existing cards. Add it again
+channel and stops its source reads without deleting credentials or existing cards. Add it again
 to resume.
 
-Then open Settings → Plugins → Agent Board (or **Set up** / **Configure** on an integration row):
+### Personal capture
+
+Both sources are optional per host. Choose a source in **…** on mobile or on the desktop rail.
+Imports are local snapshots. Review the editable Run prompt before sharing context
+with a model. Removing a source keeps imported cards, attached text and settings.
+
+- **Apple Reminders** requires a Mac host with [remindctl](https://github.com/openclaw/remindctl)
+  (tested against the 0.4.0 interface). Install with `brew install steipete/tap/remindctl`
+  on the Mac running Paseo. For desktop hosts without a Reminders usage description,
+  run `sh server/macos/install-reminders.sh` from this plugin's directory once
+  (requires Command Line Tools and macOS 14+). This builds a local helper in
+  `~/Applications`. Open **Choose lists** and click **Request access** on that Mac.
+  If previously denied, allow **Agent Board Reminders** in System Settings →
+  Privacy & Security → Reminders. macOS grants full access. The helper only
+  supports permission checks, requesting consent and listing. In the picker, use
+  **All lists** to filter by one list or **Lists A–Z** to reverse the group order.
+  Searching and switching lists keep your checked reminders and note choices.
+  **Add to Backlog** includes all checked reminders, even those hidden by a filter.
+  Due dates never schedule cards. Finishing a card leaves the reminder untouched.
+- **Markdown** uses **Choose folder** in Apps. Use a suggested Projects folder or
+  pick an open workspace and enter a relative project folder. Saving opens the
+  list immediately. Use **View projects** to reopen it. Each project uses `00 Top Note.md` with a leading
+  `---` frontmatter block containing `status: active`, a single-line `next-action`
+  and optional `priority`. Nested projects are included. Symbolic links, hidden
+  subfolders and node_modules are skipped. Edit the new task title or attach the
+  action and relative path to an active card. Changing the action creates another
+  capture opportunity. The note body stays out of the prompt.
+
+Open a source again to refresh it. Already imported items open their cards.
+Archived items can be selected again. No source is modified or polled.
+
+### Tracker credentials
+
+Open Settings → Plugins → Agent Board (or **Set up** / **Configure** on a tracker row):
 
 - **Site domain**: use `acme`, `acme.atlassian.net` or a pasted HTTPS URL. For a custom
   Jira host, set `AGENT_BOARD_JIRA_HOST` in the daemon environment to the exact hostname

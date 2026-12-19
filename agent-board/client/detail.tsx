@@ -503,6 +503,15 @@ export function CardDetailScreen({ theme, host, params, navigation, onOpenCard, 
           ) : null}
         </View>
 
+        {card.references?.map((ref, index) => (
+          <View key={index} style={{ gap: 4, padding: 12, borderRadius: 8, backgroundColor: theme.colors.surface1 }}>
+            <Text selectable style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>
+              {ref.kind === "markdown" ? ref.project + " · " + ref.path : "Apple Reminders · " + ref.list}
+            </Text>
+            <Text selectable style={{ color: theme.colors.foreground }}>{ref.title}</Text>
+            {ref.kind === "reminders" && ref.notes && <Text selectable style={{ color: theme.colors.foregroundMuted }}>{ref.notes}</Text>}
+          </View>
+        ))}
         {card.body ? <Markdown>{card.body}</Markdown> : null}
 
         <View style={{ gap: 6 }}>

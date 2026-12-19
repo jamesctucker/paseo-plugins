@@ -13,4 +13,6 @@ export const INTEGRATION_ICONS: Record<IntegrationId, PluginSvgIcon> = {
   jira: { svg: JIRA_SVG },
   github: { svg: GITHUB_SVG },
   linear: { svg: LINEAR_SVG },
+  markdown: { svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="1" y="4" width="22" height="16" rx="2"/><path d="M5 16V8l4 5 4-5v8m5-8v7m-3-3 3 3 3-3"/></svg>' },
+  reminders: { svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" fill="none"><circle cx="5" cy="5" r="2"/><circle cx="5" cy="12" r="2"/><circle cx="5" cy="19" r="2"/><path d="M10 5h12M10 12h12M10 19h12"/></svg>' },
 };

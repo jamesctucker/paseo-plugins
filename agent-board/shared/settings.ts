@@ -1,7 +1,8 @@
 import { defineSettings } from "@getpaseo/plugin";
 import { z } from "zod";
 import { DEFAULT_SPAWN_SPEC, WORK_SPAWN_SPEC } from "./provider";
-import { INTEGRATIONS, IntegrationIdSchema } from "./integrations";
+import { referenceSchema } from "./imports";
+import { IntegrationIdSchema } from "./integrations";
 
 /**
  * Board persistence lives in host-scoped settings documents: daemon-side JSON
@@ -22,6 +23,8 @@ export const BoardCardSchema = z.object({
   source: z.enum(["jira", "prompt", "github", "linear"]),
   title: z.string(),
   body: z.string().default(""),
+  references: z.array(referenceSchema).optional(),
+  imported: z.boolean().optional(),
   // Tracker-generic fields with legacy jira names: Linear cards reuse them
   // (key ENG-123, issue URL, read-only mirrored status).
   jiraKey: z.string().optional(),
@@ -60,7 +63,7 @@ export const BoardCardSchema = z.object({
 export const boardDoc = defineSettings({
   id: "board",
   scope: "host",
-  version: 14,
+  version: 15,
   schema: z.object({
     cards: z.array(BoardCardSchema).default([]),
     /** Monday of the week the rollover prompt was last answered, so it asks once a week. */
@@ -69,7 +72,9 @@ export const boardDoc = defineSettings({
     carryAnsweredDay: z.string().default(""),
     /** Today's focus hides the other days without changing their cards or navigation state. */
     focusToday: z.boolean().default(false),
-    /** Tracker sources deliberately added to this board; credentials do not imply membership. */
+    projectFolder: z.object({ workspaceId: z.string(), folder: z.string().min(1) }).optional(),
+    reminderLists: z.array(z.string().min(1)).optional(),
+    /** Only integrations selected on this host may read sources. */
     selectedIntegrations: z.array(IntegrationIdSchema).default([]),
     /**
      * Issue-keyed memos (see shared/notes.ts): the note belongs to the issue
@@ -106,12 +111,13 @@ export const boardDoc = defineSettings({
   // so there is no backfill. v13 adds focusToday, which rides the schema
   // default. v14 adds intentional integration selection; existing boards keep
   // their three previously unconditional channels, while fresh boards start empty.
+  // v15 keeps personal capture opt-in, including when upgrading directly from v13.
   // All but the v4 backfill ride schema defaults:
   // every pre-v4 tracker card was a whole-issue task whose title is the issue's.
   migrate: (values, fromVersion) => {
     if (fromVersion >= 14) return values;
     const stored = { ...((values ?? {}) as Record<string, unknown>) };
-    stored.selectedIntegrations = INTEGRATIONS.map(({ id }) => id);
+    stored.selectedIntegrations = ["jira", "github", "linear"];
     if (fromVersion >= 9) return stored;
     delete stored.migrationAnsweredDay;
     if (fromVersion >= 6) return stored;

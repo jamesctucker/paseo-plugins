@@ -4,7 +4,7 @@ Agent Board is a full-week execution board for one person. The main pane shows t
 
 Every card is a task. When one issue fans out to several agents, each task gets its own card, and cards that share an issue render together under a small issue header. Add tasks from a card's detail screen, or with quick-add syntax like `PROJ-142: fix the retry logic`. Tasks archive one by one; a group action closes out the whole issue.
 
-It complements a paper bullet journal instead of replacing it. You plan the week by moving cards from the Backlog onto days, run a card as an agent, and review what finished. Quick-add defaults to Backlog. Choose Today while typing or Move to Today after saving. A card in hand moves by tapping a day, and the Next day, Next week, and Backlog buttons slide it without a second gesture. The channel sheets still add straight to the current day. Every day keeps the same readable width, and today's column carries an underline so the day reads at a glance.
+It complements a paper bullet journal instead of replacing it. You plan the week by moving cards from the Backlog onto days, run a card as an agent, and review what finished. Quick-add defaults to Backlog. Choose Today while typing or Move to Today after saving. A card in hand moves by tapping a day, and the Next day, Next week, and Backlog buttons slide it without a second gesture. Tracker sheets add straight to the current day. Apple Reminders and Markdown captures go to Backlog. Every day keeps the same readable width, and today's column carries an underline so the day reads at a glance.
 
 Needs you groups permission requests with reminders you can clear. Chain stalls surface from your Linear projects (a creative next-up reads "Yours", a rote one "Resumable"), archiving a card whose issue is not Done in its tracker parks a quiet reminder until it moves, pull requests waiting on your review or carrying change requests appear, and quick-add `! text` writes a manual reminder for everything no machine can detect. Automatic gates clear themselves when the tracker state moves; manual gates clear when you check them off. The Needs you count includes these items.
 
@@ -32,7 +32,9 @@ Each Monday the board asks once what to do with unfinished cards planned before 
 
 ## Setup
 
-Open … then Integrations on mobile, or Apps on desktop. Add Jira, GitHub or Linear from the Integrations catalog. Fresh boards start with no integrations added. Existing boards keep their previous channels when updated. Removing an integration hides its channel and pauses tracker reads while preserving its credentials and existing cards.
+Open … then Integrations on mobile, or Apps on desktop. Apple Reminders uses remindctl on a Mac host. Choose your lists, then select incomplete reminders and decide which notes to include. Markdown reads active next actions from project top notes in a selected workspace folder. Capture a new task or attach an action to an existing card. Both sources remain read-only.
+
+Jira, GitHub and Linear are also available in the Integrations catalog. Fresh boards start with no integrations added. Existing boards keep their previous channels when updated. Removing an integration hides its channel and pauses tracker reads while preserving its credentials and existing cards.
 
 Open Settings, Plugins, Agent Board to configure:
 

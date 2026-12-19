@@ -8,7 +8,7 @@ import { boardDoc } from "../shared/settings";
 
 describe("integration catalog", () => {
   it("lists only the integrations a user explicitly added", () => {
-    expect(INTEGRATIONS.map(({ id }) => id)).toEqual(["jira", "github", "linear"]);
+    expect(INTEGRATIONS.map(({ id }) => id)).toEqual(["jira", "github", "linear", "reminders", "markdown"]);
     expect(visibleIntegrations(["linear"]).map(({ id }) => id)).toEqual(["linear"]);
     expect(visibleIntegrations([])).toEqual([]);
   });

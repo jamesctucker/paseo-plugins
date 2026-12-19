@@ -1,3 +1,5 @@
+import { ProjectsSheet } from "./projects-sheet";
+import { RemindersSheet } from "./reminders-sheet";
 import { useState } from "react";
 import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import type { PluginTheme } from "@getpaseo/plugin";
@@ -10,16 +12,22 @@ import { INTEGRATION_ICONS } from "./brand-icons";
 
 export interface IntegrationsScreenProps extends PluginScreenProps {
   onOpenBoard(): void;
+  onOpenCard(id: string): void;
   onOpenSettings(): void;
 }
 
-export function IntegrationsScreen({ theme, layout, onOpenBoard, onOpenSettings }: IntegrationsScreenProps) {
+export function IntegrationsScreen({ theme, layout, onOpenBoard, onOpenCard, onOpenSettings }: IntegrationsScreenProps) {
   const board = useBoardDoc();
   const [width, setWidth] = useState<number>();
   const compact = layout.compact || (width !== undefined && width < 720);
   const jira = useSettings(jiraConfigDoc);
   const github = useSettings(githubConfigDoc);
   const linear = useSettings(linearConfigDoc);
+  const [setup, setSetup] = useState<IntegrationId | null>(null);
+  function configure(id: IntegrationId) {
+    if (id === "reminders" || id === "markdown") setSetup(id);
+    else onOpenSettings();
+  }
   const configs = { jira, github, linear };
   const [query, setQuery] = useState("");
   const [pending, setPending] = useState<IntegrationId | null>(null);
@@ -40,6 +48,14 @@ export function IntegrationsScreen({ theme, layout, onOpenBoard, onOpenSettings 
   }
 
   function credentialState(id: IntegrationId): { configured: boolean; label: string; action: string } {
+    if (id === "markdown") {
+      const folder = board.values.projectFolder?.folder;
+      return { configured: !!folder, label: folder ?? "No project folder selected", action: folder ? "View projects" : "Choose folder" };
+    }
+    if (id === "reminders") {
+      const count = board.values.reminderLists?.length ?? 0;
+      return { configured: count > 0, label: count ? count + (count === 1 ? " list selected" : " lists selected") : "Select lists on a Mac", action: "Choose lists" };
+    }
     const state = configs[id];
     if (state.status === "loading") return { configured: false, label: "Checking credentials…", action: "Configure" };
     if (state.status !== "ready") return { configured: false, label: "Credential status unavailable", action: "Configure" };
@@ -58,7 +74,7 @@ export function IntegrationsScreen({ theme, layout, onOpenBoard, onOpenSettings 
       integrations={added}
       compact={compact}
       loading={board.loading}
-      onConfigure={onOpenSettings}
+      onConfigure={configure}
     />
   );
 
@@ -85,7 +101,7 @@ export function IntegrationsScreen({ theme, layout, onOpenBoard, onOpenSettings 
               Integrations
             </Text>
             <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13, lineHeight: 19, maxWidth: 640 }}>
-              Choose which services belong on Agent Board. Adding an integration makes its channel and tracker data available; credentials stay separate.
+              Choose which services belong on Agent Board. Adding an integration makes its channel available. Configure sources separately.
             </Text>
           </View>
 
@@ -149,7 +165,7 @@ export function IntegrationsScreen({ theme, layout, onOpenBoard, onOpenSettings 
                   credential={credentialState(integration.id)}
                   showDivider={index < filtered.length - 1}
                   onSetAdded={(value) => void setAdded(integration.id, value)}
-                  onConfigure={onOpenSettings}
+                  onConfigure={() => configure(integration.id)}
                 />
               ))}
               {filtered.length === 0 ? (
@@ -162,10 +178,16 @@ export function IntegrationsScreen({ theme, layout, onOpenBoard, onOpenSettings 
           </View>
 
           <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11, lineHeight: 16 }}>
-            Removing an integration hides its channel and pauses tracker reads. Its credentials and existing cards stay on this host.
+            Removing an integration hides its channel and stops source reads. Its credentials and existing cards stay on this host.
           </Text>
         </View>
       </ScrollView>
+      {setup === "markdown" && board.values.selectedIntegrations.includes(setup) && (
+        <ProjectsSheet onOpenCard={onOpenCard} onImported={onOpenBoard} board={board} theme={theme} onClose={() => setSetup(null)} />
+      )}
+      {setup === "reminders" && board.values.selectedIntegrations.includes(setup) && (
+        <RemindersSheet board={board} theme={theme} onClose={() => setSetup(null)} />
+      )}
     </View>
   );
 }
@@ -189,7 +211,7 @@ function AddedSources({ theme, integrations, compact, loading, onConfigure }: {
   integrations: IntegrationDescriptor[];
   compact: boolean;
   loading: boolean;
-  onConfigure(): void;
+  onConfigure(id: IntegrationId): void;
 }) {
   if (loading) {
     return (
@@ -217,7 +239,7 @@ function AddedSources({ theme, integrations, compact, loading, onConfigure }: {
           key={integration.id}
           accessibilityRole="button"
           accessibilityLabel={`Configure ${integration.name}`}
-          onPress={onConfigure}
+          onPress={() => onConfigure(integration.id)}
           style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 10, minHeight: compact ? 44 : 33, padding: compact ? 10 : 8, marginHorizontal: -8, borderRadius: 8, backgroundColor: pressed ? theme.colors.surface1 : "transparent" })}
         >
           <Icon icon={INTEGRATION_ICONS[integration.id]} size={17} color={theme.colors.foreground} />

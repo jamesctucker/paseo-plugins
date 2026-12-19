@@ -86,7 +86,7 @@ export default function contribute(client: PluginClientContext) {
   client.addScreen({
     id: "integrations",
     title: "Integrations",
-    Component: (props) => <IntegrationsScreen {...props} onOpenBoard={openBoard} onOpenSettings={openSettings} />,
+    Component: (props) => <IntegrationsScreen {...props} onOpenCard={openCard} onOpenBoard={openBoard} onOpenSettings={openSettings} />,
   });
 
   client.addScreen({
