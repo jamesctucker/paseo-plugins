@@ -1,29 +1,41 @@
 import { handoffSeed, titleSeed, type HandoffPromptSource } from "../shared/prompt";
 import type { BoardCard } from "../shared/settings";
 
-export type DefaultSpawnTarget = { kind: "workspace"; workspaceId: string } | { kind: "run" };
+export type DefaultSpawnTarget = { kind: "workspace"; workspaceId: string } | { kind: "run"; cwd: string };
+
+interface SpawnWorkspace {
+  id: string;
+  workspaceKind: string;
+  directory: string | null;
+}
+
+/** Plain folders can host an agent, but cannot seed a worktree. */
+export function freshRunTarget(mostRecentFirst: readonly SpawnWorkspace[]) {
+  const cwd = mostRecentFirst.find(workspace => workspace.workspaceKind !== "directory" && workspace.directory)?.directory;
+  return cwd ? { kind: "run" as const, cwd } : null;
+}
 
 interface SpawnDefaultsInput {
-  activeWorkspaceIds: readonly string[];
+  activeWorkspaces: readonly SpawnWorkspace[];
   lastRunWorkspaceId?: string;
   handoffWorkspaceId?: string;
   includeHandoff: boolean;
 }
 
 export function defaultSpawnTarget({
-  activeWorkspaceIds,
+  activeWorkspaces,
   lastRunWorkspaceId,
   handoffWorkspaceId,
   includeHandoff,
-}: SpawnDefaultsInput): DefaultSpawnTarget {
+}: SpawnDefaultsInput): DefaultSpawnTarget | null {
   const preferredWorkspaceId = includeHandoff ? handoffWorkspaceId : undefined;
-  if (preferredWorkspaceId && activeWorkspaceIds.includes(preferredWorkspaceId)) {
+  if (preferredWorkspaceId && activeWorkspaces.some(workspace => workspace.id === preferredWorkspaceId)) {
     return { kind: "workspace", workspaceId: preferredWorkspaceId };
   }
-  if (lastRunWorkspaceId && activeWorkspaceIds.includes(lastRunWorkspaceId)) {
+  if (lastRunWorkspaceId && activeWorkspaces.some(workspace => workspace.id === lastRunWorkspaceId)) {
     return { kind: "workspace", workspaceId: lastRunWorkspaceId };
   }
-  return { kind: "run" };
+  return freshRunTarget(activeWorkspaces);
 }
 
 export function spawnPromptSeed(

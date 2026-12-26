@@ -19,13 +19,13 @@ import { blockedByLive } from "../shared/depends";
 import type { BoardCard, CardRun } from "../shared/settings";
 import { resolveSpawnSpec, spawnOptions, type ProviderCatalogEntry } from "../shared/provider";
 import { fullSeed, type HandoffPromptSource } from "../shared/prompt";
-import { defaultSpawnTarget, spawnPromptSeed } from "./spawn-defaults";
+import { defaultSpawnTarget, freshRunTarget, spawnPromptSeed, type DefaultSpawnTarget } from "./spawn-defaults";
 import { GroupLabel, monoFont, sourceGlyph } from "./ui";
 
 /**
  * Run flow as a form: pick the workspace, review the prompt, adjust model and
  * thinking, then one Run in a pinned footer. Nothing spawns on a row tap; the
- * most recent workspace is preselected so "open, ⌘↵" stays a two-key run.
+ * most recent checkout seeds a new card's worktree.
  *
  * Pickers drill in (the sheet body swaps to a searchable list with a back
  * arrow) instead of expanding inline, so opening a long model list never
@@ -46,16 +46,15 @@ export interface SpawnSheetProps {
 interface WorkspaceLite {
   id: string;
   name: string;
+  workspaceKind: string;
   directory: string | null;
   activityAt: string;
 }
 
 type SpawnSource =
-  | { kind: "workspace"; workspaceId: string }
+  | DefaultSpawnTarget
   | { kind: "directory"; path: string }
-  | { kind: "worktree"; repo: string; number: number }
-  /** A fresh run workspace: a new branch-off worktree titled after the card. */
-  | { kind: "run" };
+  | { kind: "worktree"; repo: string; number: number };
 
 type SheetView = "form" | "workspace" | "model" | "thinking";
 
@@ -350,6 +349,7 @@ export function SpawnSheet({ theme, card, open, onOpenChange, onSpawned, onOpenA
           .map((workspace) => ({
             id: workspace.id,
             name: workspace.title ?? workspace.name,
+            workspaceKind: workspace.workspaceKind,
             directory: workspace.workspaceDirectory ?? null,
             activityAt: workspace.activityAt ?? "",
           }));
@@ -364,7 +364,7 @@ export function SpawnSheet({ theme, card, open, onOpenChange, onSpawned, onOpenA
           // most recently active elsewhere.
           const lastRun = card?.runs[card.runs.length - 1];
           return defaultSpawnTarget({
-            activeWorkspaceIds: active.map((workspace) => workspace.id),
+            activeWorkspaces: active,
             lastRunWorkspaceId: lastRun?.workspaceId,
             handoffWorkspaceId,
             includeHandoff,
@@ -417,8 +417,7 @@ export function SpawnSheet({ theme, card, open, onOpenChange, onSpawned, onOpenA
   // Every workspace this run creates carries the card's name, so the sidebar
   // pair (workspace + agent) reads as one unit.
   const runTitle = card.jiraKey ?? card.title;
-  // The branch base a fresh run workspace would use (most recently active).
-  const runBase = workspaces[0]?.directory ?? null;
+  const freshRun = freshRunTarget(workspaces);
 
   // Creative work is the user's (ties-go-creative doctrine): unrouted counts as
   // creative. The board warns; the judgment stays the user's — no hard block.
@@ -460,10 +459,10 @@ export function SpawnSheet({ theme, card, open, onOpenChange, onSpawned, onOpenA
           : target?.kind === "run"
             ? {
                 value: "New workspace",
-                detail: `Titled "${middleTruncate(runTitle, 36)}"${runBase ? ` · from ${middleTruncate(runBase, 28)}` : ""}`,
+                detail: `New worktree from ${middleTruncate(target.cwd, 36)}`,
               }
             : workspacesLoaded
-            ? { value: "Choose a workspace", detail: "No recent workspaces yet" }
+            ? { value: "Choose a workspace", detail: "No Git checkout open. Select a workspace or enter a path." }
             : { value: "Loading workspaces…", detail: "" };
 
   async function spawn(source: SpawnSource) {
@@ -502,19 +501,10 @@ export function SpawnSheet({ theme, card, open, onOpenChange, onSpawned, onOpenA
                 source: { kind: "directory", path: source.path },
               })
             : source.kind === "run"
-              ? await (async () => {
-                  // Branch off the most recently active workspace's repo: a
-                  // fresh, isolated worktree per card, named after the card.
-                  // The daemon requires an explicit cwd for a worktree, and
-                  // "where you were last working" is the best default base —
-                  // the picker offers every other source when it is not.
-                  const base = workspaces[0]?.directory;
-                  if (!base) throw new Error("No workspace to branch from — pick a source in the picker.");
-                  return paseo.workspaces.create({
-                    title: runTitle,
-                    source: { kind: "worktree", cwd: base, action: "branch-off" },
-                  });
-                })()
+              ? await paseo.workspaces.create({
+                  title: runTitle,
+                  source: { kind: "worktree", cwd: source.cwd, action: "branch-off" },
+                })
               : await (async () => {
                   // A PR worktree must be built from the PR's own repository,
                   // resolved the same way review-queue does: find the local
@@ -621,14 +611,16 @@ export function SpawnSheet({ theme, card, open, onOpenChange, onSpawned, onOpenA
       }}
       footer={
         <View style={{ gap: 2, borderTopWidth: 1, borderColor: theme.colors.border, paddingTop: 10 }}>
-          <OptionRow
-            theme={theme}
-            icon="Plus"
-            title="New workspace for this card"
-            detail={`Titled "${middleTruncate(runTitle, 36)}"${runBase ? ` · from ${middleTruncate(runBase, 28)}` : ""}`}
-            selected={target?.kind === "run"}
-            onPress={() => chooseTarget({ kind: "run" })}
-          />
+          {freshRun ? (
+            <OptionRow
+              theme={theme}
+              icon="Plus"
+              title="New workspace for this card"
+              detail={`New worktree from ${middleTruncate(freshRun.cwd, 36)}`}
+              selected={target?.kind === "run"}
+              onPress={() => chooseTarget(freshRun)}
+            />
+          ) : null}
           {card.github ? (
             <OptionRow
               theme={theme}

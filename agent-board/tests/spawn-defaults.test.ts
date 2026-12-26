@@ -27,9 +27,12 @@ const source: HandoffPromptSource = {
 
 const handoff = { sources: [source] };
 
+const folder = { id: "workspace-last", workspaceKind: "directory", directory: "/reports" };
+const checkout = { id: "workspace-handoff", workspaceKind: "local_checkout", directory: "/code" };
+
 function defaults(partial: Partial<Parameters<typeof defaultSpawnTarget>[0]> = {}) {
   return defaultSpawnTarget({
-    activeWorkspaceIds: ["workspace-last", "workspace-handoff"],
+    activeWorkspaces: [folder, checkout],
     lastRunWorkspaceId: "workspace-last",
     handoffWorkspaceId: source.workspaceId,
     includeHandoff: true,
@@ -43,14 +46,26 @@ describe("spawn defaults", () => {
   });
 
   it("falls back to the last-run workspace when the handoff workspace is unavailable", () => {
-    expect(defaults({ activeWorkspaceIds: ["workspace-last"] })).toEqual({
+    expect(defaults({ activeWorkspaces: [folder] })).toEqual({
       kind: "workspace",
       workspaceId: "workspace-last",
     });
   });
 
-  it("falls back to a fresh run workspace when neither prior workspace is active", () => {
-    expect(defaults({ activeWorkspaceIds: ["workspace-other"] })).toEqual({ kind: "run" });
+  it("branches a fresh card from the most recent checkout, skipping a newer plain folder", () => {
+    expect(defaults({
+      activeWorkspaces: [folder, checkout, { ...checkout, id: "older", directory: "/other" }],
+      lastRunWorkspaceId: undefined,
+      handoffWorkspaceId: undefined,
+    })).toEqual({ kind: "run", cwd: "/code" });
+  });
+
+  it("requires a choice when no Git workspace has a usable path", () => {
+    expect(defaults({
+      activeWorkspaces: [folder, { ...checkout, directory: null }],
+      lastRunWorkspaceId: "closed",
+      handoffWorkspaceId: "closed",
+    })).toBeNull();
   });
 
   it("uses the existing workspace default when handoff is toggled off", () => {
