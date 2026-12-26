@@ -14,6 +14,8 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import { usePaseo, useRpc } from "@getpaseo/plugin/client";
 import { Icon, Modal, useToast } from "@getpaseo/plugin/client/ui";
 import { githubGetRpc, issueGetRpc, linearGetRpc, prCheckoutRpc, spawnPathCheckRpc, spawnProviderRpc } from "../shared/contracts";
+import { readShared } from "../shared/sync";
+import { blockedByLive } from "../shared/depends";
 import type { BoardCard, CardRun } from "../shared/settings";
 import { resolveSpawnSpec, spawnOptions, type ProviderCatalogEntry } from "../shared/provider";
 import { fullSeed, type HandoffPromptSource } from "../shared/prompt";
@@ -247,6 +249,7 @@ function PickerView({ theme, title, onBack, search, children, footer }: PickerVi
 
 export function SpawnSheet({ theme, card, open, onOpenChange, onSpawned, onOpenAgent, handoff }: SpawnSheetProps) {
   const paseo = usePaseo();
+  const checkShared = useRpc(readShared);
   const toast = useToast();
   const getIssue = useRpc(issueGetRpc);
   const getLinearIssue = useRpc(linearGetRpc);
@@ -481,6 +484,15 @@ export function SpawnSheet({ theme, card, open, onOpenChange, onSpawned, onOpenA
         }
       }
       const providerSpec = resolveSpawnSpec(spec, catalog ?? []);
+      const shared = await checkShared({});
+      if (shared) {
+        const cards = shared.snapshot?.values.cards ?? [];
+        const current = cards.find(entry => entry.id === card.id);
+        if (!shared.online) throw new Error("Shared board is offline. Reconnect before running.");
+        if (!current || current.archivedAt || blockedByLive(current, cards).length) {
+          throw new Error("This card changed. Check the board before running.");
+        }
+      }
       const workspace =
         source.kind === "workspace"
           ? paseo.workspaces.ref(source.workspaceId)

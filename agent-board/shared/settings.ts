@@ -11,6 +11,8 @@ import { IntegrationIdSchema } from "./integrations";
  */
 
 export const CardRunSchema = z.object({
+  serverId: z.string().min(1).optional(),
+  hostLabel: z.string().min(1).optional(),
   agentId: z.string(),
   workspaceId: z.string(),
   startedAt: z.string(),

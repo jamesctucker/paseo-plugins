@@ -1,4 +1,6 @@
-import { useCallback, useRef } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { commitShared, projectBoard, readShared, writeShared, type BoardHost, type Snapshot } from "../shared/sync";
+import { useCallback, useMemo, useRef } from "react";
 import { settingsRpc } from "@getpaseo/plugin";
 import { usePaseo, useRpc, useSettings } from "@getpaseo/plugin/client";
 import type { SettingsState } from "@getpaseo/plugin/client";
@@ -29,9 +31,9 @@ export interface BoardDoc {
   revision: string;
   loading: boolean;
   offline: boolean;
-  /** Null when saved; the host's rejection reason otherwise. */
-  saveValues(next: BoardValues): Promise<string | null>;
-  saveCards(cards: BoardCard[]): Promise<string | null>;
+  shared: boolean;
+  host?: BoardHost;
+  history?: Snapshot["values"]["cards"];
   /**
    * Apply a transform to the live card list. Two gestures inside one
    * settings-propagation window, the note autosave, or another client can move
@@ -54,7 +56,7 @@ export interface BoardDoc {
   addManualGate(text: string): Promise<string | null>;
   removeManualGate(id: string): Promise<string | null>;
   /** Write an issue-keyed note; empty text removes it. */
-  saveNote(key: string, text: string): Promise<string | null>;
+  saveNote(key: string, text: string, expected?: string): Promise<string | null>;
   clearDoneNag(key: string): Promise<string | null>;
   /** Attach an agent the board didn't start as the card's latest run. */
   linkAgent(cardId: string, agent: AgentEntry): Promise<string | null>;
@@ -63,12 +65,23 @@ export interface BoardDoc {
 
 /** Conflict-rebase attempts before giving up and surfacing the reason. */
 const WRITE_ATTEMPTS = 3;
+const syncKey = ["agent-board", "shared"] as const;
 
 export function useBoardDoc(): BoardDoc {
   const settings = useSettings(boardDoc);
   const paseo = usePaseo();
   const writeBoard = useRpc(boardWriteRpc);
   const readBoard = useRpc(boardReadRpc);
+  const readSync = useRpc(readShared);
+  const writeSync = useRpc(writeShared);
+  const cache = useQueryClient();
+  const sync = useQuery({
+    queryKey: syncKey,
+    queryFn: () => readSync({}),
+    retry: false,
+    staleTime: Infinity,
+    refetchInterval: query => query.state.data === null ? false : 2500,
+  });
   const lastGood = useRef<BoardValues>({
     cards: [],
     rolloverAnsweredWeek: "",
@@ -85,42 +98,21 @@ export function useBoardDoc(): BoardDoc {
   const state = settings as SettingsState<typeof boardDoc.schema>;
   const ready = state.status === "ready";
   if (ready) lastGood.current = state.values;
-  const values = ready ? state.values : lastGood.current;
+  const local = lastGood.current;
+  const remote = sync.data;
+  const values = useMemo(() => {
+    if (remote === null) return local;
+    if (remote?.snapshot) return projectBoard(local, remote.snapshot.values, remote.host);
+    // Never fall back to a different board during a connection failure.
+    return { ...local, cards: [], cardNotes: {}, manualGates: {} };
+  }, [local, remote]);
   const revision = ready ? state.revision : "";
-  const offline = state.status === "error" || state.status === "loading";
+  const offline = !ready || sync.isError || (remote !== null && (!remote?.online || !remote.snapshot));
 
-  const saveValues = useCallback(
-    async (next: BoardValues): Promise<string | null> => {
-      if (!ready) return "Board is not connected";
-      try {
-        const result = await writeBoard({ revision, values: next });
-        if (result.status === "saved") return null;
-        // A conflict means the doc moved after this screen last read it (e.g.
-        // the migration at plugin reload). Re-sync immediately so the next
-        // attempt saves against the fresh revision instead of failing again.
-        if (result.status === "conflict") void settings.reload();
-        return result.error;
-      } catch (cause) {
-        return cause instanceof Error ? cause.message : String(cause);
-      }
-    },
-    // revision changes are the doc version we save against; writeBoard identity is stable
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [ready, revision],
-  );
-
-  /**
-   * Rebase-and-retry core for every board mutation. The first attempt builds
-   * on the values this screen rendered; a conflict re-reads the live doc and
-   * re-applies the transform to it, so a concurrent write neither blocks this
-   * action nor gets clobbered by it. saveValues stays single-shot: a fully
-   * precomputed doc cannot be rebased, which is exactly why racing callers use
-   * updateCards and the keyed mutators instead.
-   */
-  const mutate = useCallback(
+  const mutateLocal = useCallback(
     async (transform: (current: BoardValues) => BoardValues): Promise<string | null> => {
       if (!ready) return "Board is not connected";
-      let current = values;
+      let current = local;
       let currentRevision = revision;
       for (let attempt = 0; attempt < WRITE_ATTEMPTS; attempt++) {
         let result;
@@ -143,17 +135,30 @@ export function useBoardDoc(): BoardDoc {
       }
       return "The board kept changing while saving; try again";
     },
-    // values/revision are the rebase starting point; the RPC identities are stable
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [ready, values, revision, readBoard],
+    [ready, local, revision, readBoard, writeBoard],
   );
 
-  const saveCards = useCallback(
-    async (cards: BoardCard[]) => saveValues({ ...values, cards }),
-    // values captured per render is intended: card edits build on the latest read
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [values, saveValues],
-  );
+  const mutate = useCallback(async (
+    transform: (current: BoardValues) => BoardValues,
+    note?: { key: string; expected: string; text: string },
+  ) => {
+    if (offline) return "Board is not connected";
+    if (remote === null) return mutateLocal(transform);
+    if (!remote?.snapshot) return "Shared board unavailable";
+    try {
+      return await commitShared(local, remote.host, remote.snapshot, transform, async next => {
+        const result = await writeSync(next);
+        await cache.cancelQueries({ queryKey: syncKey });
+        cache.setQueryData<typeof remote>(syncKey, old =>
+          old?.snapshot && old.snapshot.revision > result.snapshot.revision
+            ? old : { ...remote, snapshot: result.snapshot });
+        return result;
+      }, note);
+    } catch (cause) {
+      void cache.invalidateQueries({ queryKey: syncKey });
+      return cause instanceof Error ? cause.message : String(cause);
+    }
+  }, [offline, local, remote, writeSync, mutateLocal, cache]);
 
   const updateCards = useCallback(
     async (transform: (cards: BoardCard[]) => BoardCard[]) =>
@@ -162,17 +167,17 @@ export function useBoardDoc(): BoardDoc {
   );
 
   const setFocusToday = useCallback(
-    async (value: boolean) => mutate((current) => ({ ...current, focusToday: value })),
-    [mutate],
+    async (value: boolean) => mutateLocal((current) => ({ ...current, focusToday: value })),
+    [mutateLocal],
   );
 
   const setIntegrationSelected = useCallback(
     async (id: IntegrationId, added: boolean) =>
-      mutate((current) => ({
+      mutateLocal((current) => ({
         ...current,
         selectedIntegrations: selectIntegration(current.selectedIntegrations, id, added),
       })),
-    [mutate],
+    [mutateLocal],
   );
 
   // Marking the week answered rides the same write as the move, so a prompt
@@ -203,13 +208,13 @@ export function useBoardDoc(): BoardDoc {
 
   const dismissAttention = useCallback(
     async (agentId: string, stamp: string) => {
-      const reason = await mutate((current) => ({
+      const reason = await mutateLocal((current) => ({
         ...current,
         dismissedAttention: { ...current.dismissedAttention, [agentId]: stamp },
       }));
       return reason === null;
     },
-    [mutate],
+    [mutateLocal],
   );
 
   const addManualGate = useCallback(
@@ -239,24 +244,24 @@ export function useBoardDoc(): BoardDoc {
 
   const clearDoneNag = useCallback(
     async (key: string) =>
-      mutate((current) => ({
+      mutateLocal((current) => ({
         ...current,
         clearedDoneNags: { ...current.clearedDoneNags, [key]: new Date().toISOString() },
       })),
-    [mutate],
+    [mutateLocal],
   );
 
   const saveNote = useCallback(
-    async (key: string, text: string) => {
+    async (key: string, text: string, expected = values.cardNotes[key]?.text ?? "") => {
       const trimmed = text.trim();
       return mutate((current) => {
         const cardNotes = { ...current.cardNotes };
         if (trimmed) cardNotes[key] = { text: trimmed, updatedAt: new Date().toISOString() };
         else delete cardNotes[key];
         return { ...current, cardNotes };
-      });
+      }, { key, expected, text: trimmed });
     },
-    [mutate],
+    [mutate, values.cardNotes],
   );
 
   const linkAgent = useCallback(
@@ -284,24 +289,25 @@ export function useBoardDoc(): BoardDoc {
 
   const declineLink = useCallback(
     async (cardId: string, agentId: string) =>
-      mutate((current) => ({
+      mutateLocal((current) => ({
         ...current,
         declinedLinks: { ...current.declinedLinks, [declineKey(cardId, agentId)]: new Date().toISOString() },
       })),
-    [mutate],
+    [mutateLocal],
   );
 
   return {
     values,
     revision,
-    loading: state.status === "loading",
+    loading: state.status === "loading" || sync.isPending,
     offline,
-    saveValues,
-    saveCards,
+    shared: remote !== null,
+    host: remote?.host,
+    history: remote?.snapshot?.values.cards,
     updateCards,
     importItems: items => mutate(current => importItems(current, items)),
-    saveProjectFolder: (workspaceId, folder) => mutate(current => ({ ...current, projectFolder: { workspaceId, folder } })),
-    saveReminderLists: reminderLists => mutate(current => ({ ...current, reminderLists })),
+    saveProjectFolder: (workspaceId, folder) => mutateLocal(current => ({ ...current, projectFolder: { workspaceId, folder } })),
+    saveReminderLists: reminderLists => mutateLocal(current => ({ ...current, reminderLists })),
     setFocusToday,
     setIntegrationSelected,
     answerRollover,

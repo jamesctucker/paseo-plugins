@@ -108,9 +108,15 @@ bullet journal; it never replaces the tracker or the plan.
   in the composer resolve through the same search adapters the board uses. The integration must
   be added to Agent Board before its attachment search can read the tracker.
 
-Board data (cards, day stamps, card→agent links, selected integrations) persists in a daemon-side settings document, so
+By default, board data (cards, day stamps, card→agent links, selected integrations) persists in a daemon-side settings document, so
 it survives restarts and reloads. The Jira, GitHub, and Linear adapters (`search`/`list`/`get`)
 sit behind one plain adapter interface.
+
+## Shared boards
+
+[Set up optional shared storage](SHARING.md) to see the same cards from several Paseo hosts.
+The host picker selects where agents run. History names each run’s host, and live controls
+stay with that host. Each daemon retains its own credentials, integrations and workspace settings.
 
 ## Install
 

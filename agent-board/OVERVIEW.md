@@ -18,7 +18,7 @@ Choose Today to focus on today’s cards and Week to return to the week. The boa
 
 ## How it works
 
-The board keeps its own local document on the daemon (cards, day stamps, card to agent links). Jira, GitHub, and Linear are read through search, list, and get adapters behind one interface, so keys and pull references resolve to cards and bodies seed the agent prompt. The board never writes back to a tracker; status appears as a read-only badge on the card.
+By default the board keeps its own local document on the daemon (cards, day stamps, card to agent links). Jira, GitHub, and Linear are read through search, list, and get adapters behind one interface, so keys and pull references resolve to cards and bodies seed the agent prompt. The board never writes back to a tracker; status appears as a read-only badge on the card.
 
 On mobile and in narrow panes, the bottom dock opens Backlog, Running, Needs you and Review. Tap + to open Quick-add. Closing it preserves your draft while the board stays open. Open the … menu for Select cards, Week review, your added sources and Integrations.
 
@@ -62,4 +62,4 @@ Requires Paseo 0.15.0 or later on the daemon. Works on desktop and mobile client
 - Chain gates and the chain section come from Linear projects: the project is the chain and blocked-by relations give the order. Jira has no equivalent yet.
 - The composer attachment sources `Attach a Jira issue`, `Attach a GitHub PR`, and `Attach a Linear issue` resolve through the same search adapters, so a snapshot can ride any prompt. An integration must be added to Agent Board before its attachment search can read the tracker.
 - Drag a card by its grip to reorder it, schedule it on a day or park it in Backlog. The line marks the insertion point. You can also tap the grip or long-press the card and then tap a day. While a move is armed, desktop arrow keys slide it a day, walk it a row at a time, and Escape puts it down. Multi-select moves several cards at once. On desktop, single arrows move a day and double arrows flip weeks and show neighboring live-card counts. On mobile, use the arrows to change weeks and tap a date to switch days.
-- The board reads and writes its own document and reads the trackers through the configured tokens. It never mutates a tracker and does not sync board state between daemons.
+- The board reads and writes its own document and reads the trackers through the configured tokens. It never mutates a tracker. Optional shared storage lets multiple hosts use the same cards, notes, dependencies, schedule and run history. The selected host runs agents and shows live activity. Switch to the host named on a previous run to inspect it. If shared storage goes offline, the last snapshot remains readable until the connection returns.

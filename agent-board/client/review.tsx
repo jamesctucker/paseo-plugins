@@ -155,7 +155,7 @@ export function ReviewScreen({ theme, host, layout, navigation, onOpenBoard }: R
   }
 
   const undoBar = archiveUndo ? <ArchiveUndoBar theme={theme} undo={archiveUndo} onUndo={undoArchive} /> : null;
-  const offerView = pendingHandoff ? (
+  const offerView = pendingHandoff && !board.offline ? (
     <HandoffOfferView
       theme={theme}
       compact={compact}
@@ -213,7 +213,7 @@ export function ReviewScreen({ theme, host, layout, navigation, onOpenBoard }: R
               hostId={host.id}
               agents={agents}
               dismissed={board.values.dismissedAttention}
-              offline={offline}
+              offline={offline || board.offline}
               navigation={navigation}
               compact={true}
               animateIn={animateDetail}
@@ -248,7 +248,7 @@ export function ReviewScreen({ theme, host, layout, navigation, onOpenBoard }: R
             hostId={host.id}
             agents={agents}
             dismissed={board.values.dismissedAttention}
-            offline={offline}
+            offline={offline || board.offline}
             navigation={navigation}
             compact={false}
             animateIn={animateDetail}

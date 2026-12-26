@@ -1,3 +1,5 @@
+import { SyncStatus, OfflineBoard } from "./sync-status";
+import { NOTE_CONFLICT } from "../shared/sync";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import type { PluginScreenProps } from "@getpaseo/plugin/client";
@@ -143,12 +145,14 @@ export function CardDetailScreen({ theme, host, params, navigation, onOpenCard, 
   // render so no exit ever saves through a stale revision.
   const thisNoteKey = card ? noteKey(card) : "";
   const savedNote = thisNoteKey ? board.values.cardNotes[thisNoteKey] : undefined;
+  const noteBases = useRef(new Map<string, string>());
   const [writer] = useState(createNoteWriter);
   const [edits, setEdits] = useState(new Map<string, string>());
   const noteDraft = edits.get(thisNoteKey) ?? savedNote?.text ?? "";
   const noteDirty = edits.has(thisNoteKey) && (noteDraft.trim() !== (savedNote?.text ?? "") ||
     (writer.pending(thisNoteKey) ?? noteDraft.trim()) !== noteDraft.trim());
   function setNoteDraft(text: string) {
+    if (!edits.has(thisNoteKey)) noteBases.current.set(thisNoteKey, savedNote?.text ?? "");
     setNoteDeleteUndo(null);
     setEdits((current) => new Map(current).set(thisNoteKey, text));
   }
@@ -178,7 +182,11 @@ export function CardDetailScreen({ theme, host, params, navigation, onOpenCard, 
     // The doc already holds it (a debounce beat a switch-flush to the same
     // text) — saving would manufacture a false conflict toast.
     if ((priorText ?? "") === trimmed) return;
-    void writer.write(key, trimmed, board.saveNote).then((reason) => {
+    void writer.write(key, trimmed, async (id, draft) => {
+      const error = await board.saveNote(id, draft, noteBases.current.get(id));
+      if (!error) noteBases.current.set(id, draft);
+      return error;
+    }).then((reason) => {
       if (noteLive.current.key !== key || noteLive.current.text.trim() !== trimmed) return;
       if (reason) {
         setNoteSaveError({ key, reason });
@@ -187,6 +195,7 @@ export function CardDetailScreen({ theme, host, params, navigation, onOpenCard, 
           lastNoteToast.current = reason;
           toast.show(`Couldn't save note — ${reason}`, { variant: "error" });
         }
+        if (reason === NOTE_CONFLICT || board.shared) return;
         // One retry, only if the intent hasn't moved on since.
         setTimeout(() => {
           if (noteLive.current.key === key && noteLive.current.text.trim() === trimmed) flushNote.current(key, text);
@@ -278,6 +287,7 @@ export function CardDetailScreen({ theme, host, params, navigation, onOpenCard, 
     return cards.filter((entry) => entry.id !== card.id && !entry.archivedAt && cardKey(entry) === key);
   }, [cards, card]);
 
+  if (board.offline && board.shared) return <OfflineBoard board={board} theme={theme} cardId={cardId} />;
   if (!card) {
     return (
       <View style={{ flex: 1, backgroundColor: theme.colors.surface0, padding: 24 }}>
@@ -382,6 +392,7 @@ export function CardDetailScreen({ theme, host, params, navigation, onOpenCard, 
   const groupLiveCount = siblings.length + (card.archivedAt ? 0 : 1);
   const blockerCards = blockers(card, cards);
   const dependentCards = dependents(card.id, cards);
+  const history = board.history?.find(entry => entry.id === card.id)?.runs ?? card.runs;
   const liveBlockers = blockedByLive(card, cards);
   const readyForHandoff = handoffReady(card, cards);
   const dependencyChoices = cards.filter(
@@ -407,6 +418,7 @@ export function CardDetailScreen({ theme, host, params, navigation, onOpenCard, 
           alignSelf: "center",
         }}
       >
+        <SyncStatus board={board} theme={theme} />
         {archiveUndo ? <ArchiveUndoBar theme={theme} undo={archiveUndo} onUndo={runUndo} /> : null}
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           <Icon name={sourceGlyph(card.source)} size={14} color={theme.colors.foregroundMuted} />
@@ -563,6 +575,19 @@ export function CardDetailScreen({ theme, host, params, navigation, onOpenCard, 
                     <Text style={{ color: theme.colors.accent, fontSize: 11, fontWeight: "600" }}>Undo</Text>
                   </Pressable>
                 </>
+              ) : noteSaveError?.key === thisNoteKey && board.shared ? (
+                <View style={{ flex: 1, gap: 6 }}>
+                  <Text selectable style={{ color: theme.colors.statusWarning }}>{noteSaveError.reason}</Text>
+                  <Text selectable style={{ color: theme.colors.foreground }}>Saved version · {savedNote?.text || "(empty)"}</Text>
+                  <Pressable accessibilityRole="button" onPress={() => {
+                    noteBases.current.set(thisNoteKey, savedNote?.text ?? "");
+                    flushNote.current(thisNoteKey, noteDraft);
+                  }}><Text style={{ color: theme.colors.accent, paddingVertical: 10 }}>Save my draft</Text></Pressable>
+                  <Pressable accessibilityRole="button" onPress={() => {
+                    setNoteDraft(savedNote?.text ?? "");
+                    setNoteSaveError(null);
+                  }}><Text style={{ color: theme.colors.accent, paddingVertical: 10 }}>Use saved version</Text></Pressable>
+                </View>
               ) : noteSaveError?.key === thisNoteKey ? (
                 // The anomalous state must look anomalous: a stuck grey
                 // "Unsaved" is an open loop this user can't put down.
@@ -747,63 +772,41 @@ export function CardDetailScreen({ theme, host, params, navigation, onOpenCard, 
 
         <View style={{ gap: 4 }}>
           <GroupLabel theme={theme} text="Runs" />
-          {card.runs.length === 0 ? (
-            <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11 }}>
-              No runs yet — Run starts the first agent.
-            </Text>
-          ) : (
-            <>
-              {/* The latest run gets a full row; the audit trail behind it
-                  collapses into one quiet line so dead history cannot
-                  dominate the screen. "latest" is relative — a single run
-                  earns no marker. */}
+          {history.length === 0 && (
+            <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11 }}>No runs yet — Run starts the first agent.</Text>
+          )}
+          {history.slice(runsExpanded ? 0 : -1).reverse().map((run, index) => {
+            const remote = board.host && run.serverId !== board.host.serverId;
+            const key = run.serverId + "/" + run.agentId + "/" + index;
+            if (remote) return (
+              <View key={key} style={{ paddingVertical: 6, gap: 3 }}>
+                <Text style={{ color: theme.colors.foreground, fontSize: 13 }}>
+                  {run.hostLabel} · {run.acceptedAt ? "Accepted" : "Previous run"}
+                </Text>
+                <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11 }}>
+                  {formatRelative(Date.parse(run.startedAt), now)} · Switch to {run.hostLabel} to inspect
+                </Text>
+              </View>
+            );
+            return (
               <RunRow
+                key={key}
                 theme={theme}
-                run={card.runs[card.runs.length - 1]}
-                agent={agents.get(card.runs[card.runs.length - 1].agentId) ?? null}
-                workspaceTitle={workspaceTitles.get(card.runs[card.runs.length - 1].workspaceId) ?? null}
+                run={run}
+                agent={agents.get(run.agentId) ?? null}
+                workspaceTitle={workspaceTitles.get(run.workspaceId) ?? null}
                 now={now}
-                latest={card.runs.length > 1}
+                latest={index === 0 && history.length > 1}
                 onOpen={(agentId) => navigation?.openAgent({ agentId })}
               />
-              {card.runs.length > 1 ? (
-                <>
-                  {runsExpanded
-                    ? card.runs
-                        .slice(0, -1)
-                        .reverse()
-                        .map((run) => (
-                          <RunRow
-                            key={run.agentId}
-                            theme={theme}
-                            run={run}
-                            agent={agents.get(run.agentId) ?? null}
-                            workspaceTitle={workspaceTitles.get(run.workspaceId) ?? null}
-                            now={now}
-                            onOpen={(agentId) => navigation?.openAgent({ agentId })}
-                          />
-                        ))
-                    : null}
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={
-                      runsExpanded
-                        ? "Hide previous runs"
-                        : `Show ${card.runs.length - 1} previous ${card.runs.length === 2 ? "run" : "runs"}`
-                    }
-                    onPress={() => setRunsExpanded(!runsExpanded)}
-                    hitSlop={4}
-                    style={{ paddingVertical: 3 }}
-                  >
-                    <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11 }}>
-                      {runsExpanded
-                        ? "Hide previous runs"
-                        : `${card.runs.length - 1} previous ${card.runs.length === 2 ? "run" : "runs"}`}
-                    </Text>
-                  </Pressable>
-                </>
-              ) : null}
-            </>
+            );
+          })}
+          {history.length > 1 && (
+            <Pressable accessibilityRole="button" onPress={() => setRunsExpanded(!runsExpanded)} hitSlop={4} style={{ paddingVertical: 6 }}>
+              <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11 }}>
+                {runsExpanded ? "Hide previous runs" : "Show " + (history.length - 1) + (history.length === 2 ? " previous run" : " previous runs")}
+              </Text>
+            </Pressable>
           )}
           {/* Agents started from chat or another plugin can join the card
               after the fact; the board only knows what it is told. */}
@@ -1190,7 +1193,7 @@ function RunRow({
 }) {
   const started = Date.parse(run.startedAt);
   const when = formatRelative(started, now);
-  const label = agent ? agentLabel(agent) : "archived";
+  const label = run.acceptedAt ? "Accepted" : agent ? agentLabel(agent) : "archived";
   const color = agent ? agentColor(theme, agent) : theme.colors.foregroundMuted;
   const live = agent?.status === "running" || agent?.status === "initializing";
   // The name is what tells runs apart. An archived agent leaves the
@@ -1214,7 +1217,7 @@ function RunRow({
           style={{ color: agent ? theme.colors.foreground : theme.colors.foregroundMuted, fontSize: 13, fontWeight: latest ? "600" : "500" }}
           numberOfLines={1}
         >
-          {name}
+          {run.hostLabel && run.hostLabel + " · "}{name}
         </Text>
         {/* Agents are often titled by their first prompt; the workspace is
             usually the human-named thing. Skipped when it adds nothing. */}
@@ -1227,7 +1230,7 @@ function RunRow({
           </View>
         ) : null}
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-          {agent ? <Text style={{ color, fontSize: 11, fontWeight: "600" }}>{label}</Text> : null}
+          {agent || run.acceptedAt ? <Text style={{ color, fontSize: 11, fontWeight: "600" }}>{label}</Text> : null}
           <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11 }}>{when}</Text>
           {/* The latest row earns its tag: live gets the elapsed accent, closed
               gets a muted marker. A bare word on an identical row was a lie. */}

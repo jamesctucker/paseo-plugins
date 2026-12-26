@@ -1,3 +1,4 @@
+import { SyncStatus, OfflineBoard } from "./sync-status";
 import { ProjectsSheet } from "./projects-sheet";
 import { RemindersSheet } from "./reminders-sheet";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -679,6 +680,7 @@ export function BoardScreen({ theme, host, layout, navigation, onOpenSettings, o
 
   const notices = (
     <>
+      <SyncStatus board={board} theme={theme} />
       {needRollover ? <RolloverBanner theme={theme} count={earlier.length} onAnswer={handleRollover} /> : null}
       {needCarry ? <CarryBanner theme={theme} count={carry.length} onAnswer={handleCarry} /> : null}
       {archiveUndo ? <ArchiveUndoBar theme={theme} undo={archiveUndo} onUndo={runUndo} /> : null}
@@ -934,6 +936,8 @@ export function BoardScreen({ theme, host, layout, navigation, onOpenSettings, o
       onOpenIntegrations={onOpenIntegrations}
     />
   );
+
+  if (board.offline && board.shared) return <OfflineBoard board={board} theme={theme} />;
 
   if (stacked) {
     const shownLive = byDay.get(focusedDay) ?? [];

@@ -1,3 +1,5 @@
+import { sharedConnection } from "./server/sync";
+import { readShared, writeShared, projectBoard } from "./shared/sync";
 import { readProjects } from "./server/projects";
 import { projectsRpc, remindersRpc } from "./shared/capture-rpc";
 import { readReminders } from "./server/reminders";
@@ -36,13 +38,29 @@ export default function contribute(server: PluginServerContext) {
   const board = server.registerSettings(boardDoc);
 
   const captureStore = settingsStore(board);
+  const connection = sharedConnection();
+  server.handle(readShared, async () => connection ? connection.read() : null);
+  server.handle(writeShared, async input => {
+    if (!connection) throw new Error("Shared storage is disabled");
+    return connection.write(input);
+  });
+  const runStore = {
+    async readConfig() {
+      const local = await captureStore.readConfig();
+      if (!connection) return local;
+      const { online, host, snapshot } = await connection.read();
+      if (!online || !snapshot) throw new Error("Shared board offline");
+      return projectBoard(local, snapshot.values, host);
+    },
+  };
+
   server.handle(projectsRpc, async (input, { paseo }) => readProjects(await captureStore.readConfig(), input, paseo));
   server.handle(remindersRpc, async ({ setup, authorize }) =>
     readReminders(await captureStore.readConfig(), setup, undefined, process.platform, authorize),
   );
 
   const handlers = createHandlers(
-    settingsStore(jiraConfig), settingsStore(githubConfig), settingsStore(linearConfig), settingsStore(board), vault,
+    settingsStore(jiraConfig), settingsStore(githubConfig), settingsStore(linearConfig), captureStore, vault, runStore,
   );
   server.handle(sealCredentialRpc, ({ channel, secret, domain, email }) => ({
     credential: vault.seal(channel, secret, { domain, email }),

@@ -48,6 +48,7 @@ export function createHandlers(
   linearStore: AdapterStore<LinearConfig>,
   boardStore: AdapterStore<BoardValues>,
   vault = createVault(),
+  runStore = boardStore,
 ) {
   async function integrationAdded(id: IntegrationId): Promise<boolean> {
     const board = await boardStore.readConfig();
@@ -176,7 +177,7 @@ export function createHandlers(
 
     board: {
       async stop({ agentId }: RpcInput<typeof boardStopRpc>) {
-        const { cards } = await boardStore.readConfig();
+        const { cards } = await runStore.readConfig();
         if (!linkedAgentIds(cards).has(agentId)) throw new Error("Agent is no longer linked to an active card.");
         await stopAgent(agentId);
         return { ok: true as const };

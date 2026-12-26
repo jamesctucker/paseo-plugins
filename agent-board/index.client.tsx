@@ -86,13 +86,13 @@ export default function contribute(client: PluginClientContext) {
   client.addScreen({
     id: "integrations",
     title: "Integrations",
-    Component: (props) => <IntegrationsScreen {...props} onOpenCard={openCard} onOpenBoard={openBoard} onOpenSettings={openSettings} />,
+    Component: (props) => <IntegrationsScreen key={props.host.id} {...props} onOpenCard={openCard} onOpenBoard={openBoard} onOpenSettings={openSettings} />,
   });
 
   client.addScreen({
     id: "week-review",
     title: "Week review",
-    Component: (props) => <WeekReviewScreen {...props} onOpenBoard={openBoard} />,
+    Component: (props) => <WeekReviewScreen key={props.host.id} {...props} onOpenBoard={openBoard} />,
   });
 
   function openCard(cardId: string, action?: "run") {
@@ -102,13 +102,13 @@ export default function contribute(client: PluginClientContext) {
   client.addScreen({
     id: "card",
     title: "Card",
-    Component: (props) => <CardDetailScreen {...props} onOpenCard={openCard} onOpenBoard={openBoard} />,
+    Component: (props) => <CardDetailScreen key={props.host.id} {...props} onOpenCard={openCard} onOpenBoard={openBoard} />,
   });
 
   client.addScreen({
     id: "review",
     title: "Review",
-    Component: (props) => <ReviewScreen {...props} onOpenBoard={openBoard} />,
+    Component: (props) => <ReviewScreen key={props.host.id} {...props} onOpenBoard={openBoard} />,
   });
 
   client.addSettingsScreen({
